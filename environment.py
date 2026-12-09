@@ -85,11 +85,14 @@ def prepare(path: Path) -> Path:
 
 
 def launch_python() -> Path | None:
-    """None означает, что текущий процесс уже запущен в подходящем venv."""
-    path = environment_path()
-    active = Path(sys.prefix).resolve()
-    if sys.prefix != sys.base_prefix and all(find_spec(name) is not None for name in MODULES):
+    """None означает, что текущий процесс уже подходит для работы."""
+    available = all(find_spec(name) is not None for name in MODULES)
+    if available:
+        path = environment_path()
+        active = Path(sys.prefix).resolve()
+        if sys.prefix == sys.base_prefix:
+            return None
         marker = path / MARKER
         if active != path or not marker.is_file() or marker.read_text(encoding="ascii") == _requirements_hash():
             return None
-    return prepare(path)
+    return prepare(environment_path())
