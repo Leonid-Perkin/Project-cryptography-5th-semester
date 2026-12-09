@@ -89,8 +89,16 @@ def _receiver_secret(value: dict, receiver: dict) -> int:
 
 
 def encrypt(data: bytes, receiver: dict, *, example=False, randomize_example=False,
-            trace=None) -> tuple[dict, dict]:
-    """Прогон обеих сторон; секреты возвращает только в учебном примере."""
+            trace=None, salt: bytes | None = None, iv: bytes | None = None) -> tuple[dict, dict]:
+    """Прогон обеих сторон; секреты возвращает только в учебном примере.
+
+    Необязательные salt и iv нужны учебному сеансу, чтобы несколько экранов
+    показывали один и тот же обмен. Обычный запуск всегда создаёт их заново.
+    """
+    if salt is not None and (not isinstance(salt, (bytes, bytearray)) or len(salt) != 32):
+        raise ValueError("Соль учебного сеанса должна состоять из 32 байт")
+    if iv is not None and (not isinstance(iv, (bytes, bytearray)) or len(iv) != container.BLOCK_SIZE):
+        raise ValueError("IV учебного сеанса должен состоять из 8 байт")
     public = _receiver_public(receiver)
     method = receiver["method"]
     if method == "rsa-kem":
@@ -108,7 +116,8 @@ def encrypt(data: bytes, receiver: dict, *, example=False, randomize_example=Fal
         details = {"a": a, "b": receiver["b"]} if example else {}
         modulus = p
 
-    salt, iv = token_bytes(32), token_bytes(container.BLOCK_SIZE)
+    salt = token_bytes(32) if salt is None else bytes(salt)
+    iv = token_bytes(container.BLOCK_SIZE) if iv is None else bytes(iv)
     key = derive_key(secret, modulus, method, container.SUITE, salt)
     value = {
         **container.HEADER, "method": method, "exchange": exchange,

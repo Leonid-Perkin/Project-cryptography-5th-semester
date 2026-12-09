@@ -7,8 +7,8 @@ from PySide6.QtCore import QObject, QRunnable, QSettings, QSize, Qt, QThreadPool
 from PySide6.QtGui import QFont, QFontDatabase, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
-    QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QSpinBox, QStackedWidget,
-    QTabWidget, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QSizePolicy, QSpinBox,
+    QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from core import container, modes, pipeline
@@ -69,6 +69,9 @@ class MainWindow(QMainWindow):
         self.jobs = {}
         self.pool = QThreadPool(self)
         self.routes, self.nav_buttons = {}, {}
+        self.session = None
+        self.cbc_diagram = None
+        self.magma_origin = None
 
         root = QWidget(objectName="shell")
         self.setCentralWidget(root)
@@ -128,17 +131,32 @@ class MainWindow(QMainWindow):
         checks.addWidget(ChecksPanel(self))
         defense = self.page("defense", "Режим защиты", "Встроенные учебные примеры.", fixed=True)
         self.defense = Defense(self)
-        defense.addWidget(self.defense, 1)
+        self.defense.setMaximumWidth(1900)
+        self.defense.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        centered = QHBoxLayout()
+        centered.addStretch(1)
+        centered.addWidget(self.defense, 1)
+        centered.addStretch(1)
+        defense.addLayout(centered, 1)
         QShortcut(QKeySequence("F11"), self, activated=self.toggle_full_screen)
         QShortcut(QKeySequence("Escape"), self, activated=self.exit_full_screen)
         self.open("overview")
         self.scale_ui(self.font_size)
 
+    def session_for(self, message=None, method=None):
+        """Один сеанс для всех страниц: одинаковые сообщение, соль, IV и трассы."""
+        data = lesson.MESSAGE if message is None else message
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        if self.session is None or self.session.data != data:
+            self.session = lesson.build_session(data)
+        return self.session.with_method(method) if method else self.session
+
     def open(self, key):
         self.pages.setCurrentWidget(self.routes[key])
         self.nav_buttons[key][0].setChecked(True)
         if self.isFullScreen():
-            self.sidebar.setVisible(key != "defense")
+            self.sidebar.hide()
 
     def show_defense(self, index):
         self.open("defense")
@@ -148,17 +166,26 @@ class MainWindow(QMainWindow):
         if self.isFullScreen():
             self.exit_full_screen()
         else:
-            self.sidebar.setVisible(self.pages.currentWidget() is not self.routes["defense"])
+            screen = self.screen()
+            available_width = screen.availableGeometry().width() if screen else self.width()
+            self.defense.setMinimumWidth(max(0, min(1700, available_width - 48)))
+            self._apply_font(min(18, max(16, self.font_size + 4)))
+            self.sidebar.hide()
             self.showFullScreen()
 
     def exit_full_screen(self):
         if self.isFullScreen():
+            self.defense.setMinimumWidth(0)
             self.sidebar.show()
             self.showNormal()
+            self._apply_font(self.font_size)
 
     def scale_ui(self, size):
         self.font_size = size
         self.settings.setValue("scale", size)
+        self._apply_font(size)
+
+    def _apply_font(self, size):
         font = QFont(QApplication.font().family(), size)
         QApplication.setFont(font)
         self.setFont(font)
@@ -169,7 +196,7 @@ class MainWindow(QMainWindow):
         for widget in self.findChildren(QLabel):
             if widget.font().fixedPitch():
                 widget.setFont(mono)
-        self.apply_theme()
+        self.apply_theme(size)
 
     def set_animations(self, checked):
         self.animations = checked
@@ -184,9 +211,9 @@ class MainWindow(QMainWindow):
         self.settings.setValue("dark", self.dark)
         self.apply_theme()
 
-    def apply_theme(self):
+    def apply_theme(self, size=None):
         colors = theme.DARK if self.dark else theme.LIGHT
-        theme.apply(self, colors, self.font_size)
+        theme.apply(self, colors, size or self.font_size)
         for item, symbol in self.nav_buttons.values():
             item.setIcon(theme.icon(symbol, colors["accent"]))
 
@@ -345,7 +372,8 @@ class MainWindow(QMainWindow):
 
         def prepare(finish=False):
             try:
-                sample = lesson.build(container.METHODS[selection.currentIndex()], message.text())
+                method = container.METHODS[selection.currentIndex()]
+                sample = self.session_for(message.text(), method).lesson(method)
             except ValueError as error:
                 phase.setText(str(error))
                 return
@@ -360,7 +388,7 @@ class MainWindow(QMainWindow):
         prepare()
 
     def magma_page(self):
-        layout = self.page("magma", "Сеть Фейстеля", "Используйте учебный ключ.")
+        layout = self.page("magma", "Сеть Фейстеля", "Используйте учебный ключ.", fixed=True)
         block, key = QLineEdit(lesson.VECTOR_BLOCK), QLineEdit(lesson.VECTOR_KEY)
         direction = QComboBox()
         direction.addItems(["Шифрование · K1 → K32", "Расшифрование · K32 → K1"])
@@ -371,9 +399,16 @@ class MainWindow(QMainWindow):
         status = label("", "eyebrow")
         self.magma_status = status
         self.magma = Feistel()
+        self.magma_reference = None
+        self.magma.progress.connect(self.magma_progress)
         self.magma_inputs = block, key, direction
+        self.magma_return = button("Вернуться в CBC", self.return_to_cbc)
+        self.magma_return.hide()
 
         def load():
+            self.magma_origin = None
+            self.magma_reference = None
+            self.magma_return.hide()
             try:
                 data = container.hex_bytes(block.text(), "Блок", 8)
                 secret = container.hex_bytes(key.text(), "Ключ", 32)
@@ -390,14 +425,14 @@ class MainWindow(QMainWindow):
             block.setText(lesson.VECTOR_CIPHER if reverse else lesson.VECTOR_BLOCK)
             key.setText(lesson.VECTOR_KEY)
             result = load()
-            expected = lesson.VECTOR_BLOCK if reverse else lesson.VECTOR_CIPHER
-            if result is not None and result.hex() == expected:
-                status.setText(f"Совпало с эталоном: {result.hex()}.")
-            elif result is not None:
-                status.setText("Результат не совпал с эталоном.")
-        row(layout, direction, button("Построить трассу", load, primary=True), button("Контрольный пример", check))
+            if result is not None:
+                expected = bytes.fromhex(lesson.VECTOR_BLOCK if reverse else lesson.VECTOR_CIPHER)
+                self.magma_reference = (bytes.fromhex(block.text()), expected, reverse)
+                status.setText("Контрольный блок загружен. Пройдите шаги до конца раунда 32 для сравнения.")
+        row(layout, direction, button("Построить трассу", load, primary=True), button("Контрольный пример", check),
+            self.magma_return)
         layout.addWidget(status)
-        layout.addWidget(self.magma)
+        layout.addWidget(self.magma, 1)
 
         def changed():
             self.magma.hide()
@@ -411,15 +446,50 @@ class MainWindow(QMainWindow):
         direction.currentIndexChanged.connect(flip)
         load()
 
-    def inspect_round(self, block, key, reverse):
+    def magma_progress(self, round_number, operation, result):
+        finished = round_number == 32 and operation == 5
+        if self.magma_reference is None:
+            if finished:
+                self.magma_status.setText(f"Раунд 32 завершён. Выходной блок: {result.hex()}.")
+            else:
+                self.magma_status.setText(f"Раунд {round_number}/32 · операция {operation + 1}/6. "
+                                          "Выход появится после завершения 32-го раунда.")
+            return
+        if not finished:
+            self.magma_status.setText(f"Контрольный блок загружен · раунд {round_number}/32, "
+                                      f"операция {operation + 1}/6. Итог пока не раскрыт.")
+            return
+        source, expected, reverse = self.magma_reference
+        matches = result == expected
+        if reverse:
+            details = (f"Шифртекст: {source.hex()}  ·  исходный блок: {expected.hex()}  ·  "
+                       f"восстановлено: {result.hex()}")
+        else:
+            details = (f"Исходный блок: {source.hex()}  ·  шифртекст: {result.hex()}  ·  "
+                       f"эталон: {expected.hex()}")
+        self.magma_status.setText(("Совпало с контрольным вектором. " if matches else
+                                   "Не совпало с контрольным вектором. ") + details)
+
+    def inspect_round(self, block, key, reverse, origin=None):
         block_edit, key_edit, direction = self.magma_inputs
         direction.setCurrentIndex(int(reverse))
         block_edit.setText(block.hex())
         key_edit.setText(key.hex())
         self.magma.load(block, key, reverse)
         self.magma.show()
-        self.magma_status.setText("Блок из цепочки CBC.")
+        self.magma_status.setText("Фактический вход блочного шифра из цепочки CBC.")
+        self.magma_origin = origin
+        self.magma_return.setVisible(origin is not None)
         self.open("magma")
+
+    def return_to_cbc(self):
+        if not self.magma_origin:
+            return
+        sample, step, reverse = self.magma_origin
+        self.open("cbc")
+        if self.cbc_diagram is not None:
+            self.cbc_diagram.load(sample, reverse=reverse, step=step)
+        self.magma_return.hide()
 
     def cbc_page(self):
         layout = self.page("cbc", "Цепочка CBC")
@@ -429,16 +499,13 @@ class MainWindow(QMainWindow):
         layout.addWidget(message)
         status = label("", "eyebrow")
         diagram = CBC(self.inspect_round)
-        current = None
+        self.cbc_diagram = diagram
 
         def render():
-            nonlocal current
             try:
-                text = message.text()
-                if current is None or current.data.decode("utf-8") != text:
-                    current = lesson.build("dh", text)
-                diagram.load(current, reverse=bool(direction.currentIndex()))
-                status.setText("Цепочка готова.")
+                session = self.session_for(message.text(), "dh")
+                diagram.load(session.lesson("dh"), reverse=bool(direction.currentIndex()))
+                status.setText("Цепочка готова. Используется общий учебный сеанс.")
             except ValueError as error:
                 status.setText(str(error))
         row(layout, direction, button("Разобрать блоки", render, primary=True))
@@ -453,21 +520,32 @@ class MainWindow(QMainWindow):
                            "Учебные параметры.")
         steps = Steps(RSA_STAGES if rsa else DH_STAGES, speed=1600)
         canvas = QVBoxLayout()
-        model = lesson.build(method)
+        mode = QComboBox()
+        mode.addItems(["Контрольный пример", "Случайные параметры"])
+        random_sample = {}
+
+        def current():
+            if mode.currentIndex() == 0:
+                return self.session_for(method=method).lesson(method)
+            if method not in random_sample:
+                random_sample[method] = lesson.random_lesson(method)
+            return random_sample[method]
 
         def render(index):
             delete_children(canvas)
-            canvas.addWidget(exchange_diagram(model, index, animate=self.animations))
+            canvas.addWidget(exchange_diagram(current(), index, animate=self.animations))
 
         def restart():
-            nonlocal model
-            model = lesson.build(method)
+            if mode.currentIndex():
+                random_sample[method] = lesson.random_lesson(method)
             steps.rewind()
             render(0)
-        row(layout, button("Выполнить учебный обмен", restart, primary=True))
+        row(layout, button("Выполнить учебный обмен", restart, primary=True), mode,
+            label("Случайные параметры — отдельный учебный пример.", "muted"))
         layout.addWidget(steps)
         layout.addLayout(canvas)
         steps.changed.connect(render)
+        mode.currentIndexChanged.connect(restart)
         render(0)
 
     def kdf_page(self):
@@ -481,15 +559,15 @@ class MainWindow(QMainWindow):
         method = QComboBox()
         method.addItems(["RSA-KEM", "Диффи — Хеллман"])
         row(form, label("Учебный обмен"), method)
-        models = [lesson.build(name) for name in container.METHODS]
-        stages = Steps(("Входные данные", "Extract", "Expand"), compact=True)
+        stages = Steps(("Входные данные", "Extract", "Expand и ключ"), compact=True)
         form.addWidget(stages)
         diagrams = QVBoxLayout()
         form.addLayout(diagrams)
 
         def advance(index):
             delete_children(diagrams)
-            diagrams.addWidget(hkdf_diagram(models[method.currentIndex()], index))
+            sample = self.session_for(method=container.METHODS[method.currentIndex()])
+            diagrams.addWidget(hkdf_diagram(sample.lesson(), index))
         stages.changed.connect(advance)
         method.currentIndexChanged.connect(lambda: advance(stages.index))
         advance(0)
@@ -503,8 +581,32 @@ class MainWindow(QMainWindow):
         padding.addWidget(direction)
         input_kind = label("Вход: текст UTF-8.", "muted")
         padding.addWidget(input_kind)
+        presets = QHBoxLayout()
+        presets.addWidget(label("Примеры длины:", "eyebrow"))
+        for size in (11, 0, 7, 8, 9):
+            presets.addWidget(button(f"{size} байт", lambda checked=False, size=size: preset(size)))
+        presets.addWidget(button("Некорректное дополнение", lambda: invalid_padding()))
+        presets.addStretch()
+        padding.addLayout(presets)
         preview = QVBoxLayout()
         padding.addLayout(preview)
+        padding.addStretch(1)
+
+        def preset(size):
+            direction.blockSignals(True)
+            direction.setCurrentIndex(0)
+            direction.blockSignals(False)
+            sample.setText("A" * size)
+            input_kind.setText("Вход: текст UTF-8.")
+            show()
+
+        def invalid_padding():
+            direction.blockSignals(True)
+            direction.setCurrentIndex(1)
+            direction.blockSignals(False)
+            sample.setText((b"1234567" + b"\x02").hex())
+            input_kind.setText("Вход: HEX без пробелов.")
+            show()
 
         def show():
             delete_children(preview)

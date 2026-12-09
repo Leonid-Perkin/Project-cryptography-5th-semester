@@ -2,6 +2,7 @@
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QApplication
 
 DARK = dict(bg="#101722", nav="#141E2C", card="#1C293C", border="#2A394C", text="#F1F5F9",
             muted="#94A3B8", accent="#60A5FA", ok="#34D399", warn="#FBBF24", error="#F87171",
@@ -41,9 +42,11 @@ def apply(window, colors, size):
     c = colors
     palette = QPalette()
     for role, name in {"Window": "bg", "WindowText": "text", "Base": "card", "AlternateBase": "bg",
-                       "Text": "text", "Button": "card", "ButtonText": "text", "Highlight": "accent",
+                       "Text": "text", "Mid": "muted", "PlaceholderText": "muted",
+                       "Button": "card", "ButtonText": "text", "Highlight": "accent",
                        "HighlightedText": "on_accent", "ToolTipBase": "card", "ToolTipText": "text"}.items():
         palette.setColor(getattr(QPalette.ColorRole, role), QColor(c[name]))
+    QApplication.setPalette(palette)
     window.setPalette(palette)
     window.setStyleSheet(f"""
         QWidget#shell, QWidget#page {{ background: {c['bg']}; color: {c['text']}; }}

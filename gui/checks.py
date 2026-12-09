@@ -8,6 +8,36 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 from .widgets import button, card, delete_children, label, row, text_box
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def has_pytest(python) -> bool:
+    try:
+        probe = subprocess.run([str(python), "-c", "import pytest"], cwd=ROOT, capture_output=True,
+                               text=True, timeout=12)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return probe.returncode == 0
+
+
+def resolve_python(saved=None):
+    """Сохраняет выбранный Python, если он существует; иначе ищет рабочий."""
+    if saved:
+        path = Path(saved)
+        if path.is_file() and has_pytest(path):
+            return str(path)
+    if has_pytest(sys.executable):
+        return sys.executable
+    try:
+        import environment
+        prepared = environment._python(environment.environment_path())
+        if prepared.is_file() and has_pytest(prepared):
+            return str(prepared)
+    except (OSError, ValueError):
+        pass
+    if saved and Path(saved).is_file():
+        return str(saved)
+    return sys.executable
+
 CHECKS = [
     ("Контрольный вектор Магмы", "magma_vector"),
     ("Полный цикл RSA-KEM", "second_process and rsa"),
@@ -52,7 +82,7 @@ class ChecksPanel(QWidget):
     def __init__(self, window, job_name="checks"):
         super().__init__()
         self.window, self.job_name = window, job_name
-        self.python = window.settings.value("test_python", sys.executable, type=str)
+        self.python = resolve_python(window.settings.value("test_python", None, type=str))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.path = label(self.python, "muted", mono=True)

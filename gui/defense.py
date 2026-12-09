@@ -23,7 +23,7 @@ STAGES = (
     ("Снятие дополнения", "Все k байтов хвоста должны быть равны k, где 1 ≤ k ≤ 8."),
     ("Сравнение файлов", "Сравниваем байты исходного и прочитанного восстановленного файла."),
 )
-SHORT = (0, 1, 2, 4, 6, 8, 9, 11)
+SHORT = tuple(range(len(STAGES)))
 
 
 def scroll(content):
@@ -38,10 +38,11 @@ def scroll(content):
 class Cycle(QWidget):
     """Общий учебный проигрыватель. Секреты доступны только для учебного текста."""
 
-    def __init__(self, window, indices=range(len(STAGES))):
+    def __init__(self, window, indices=range(len(STAGES)), *, controls=True):
         super().__init__()
         self.window, self.sample = window, None
         self.indices = indices
+        self.detailed = True
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.header = label("", "heading")
@@ -49,7 +50,7 @@ class Cycle(QWidget):
         canvas = QWidget()
         self.visual = QVBoxLayout(canvas)
         self.visual.setContentsMargins(0, 0, 8, 0)
-        self.visual.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.visual.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         self.canvas = scroll(canvas)
         self.canvas.setMinimumHeight(190)
         layout.addWidget(self.canvas, 1)
@@ -60,6 +61,10 @@ class Cycle(QWidget):
         self.steps.layout().removeWidget(self.steps.progress)
         layout.insertWidget(1, self.steps.progress)
         layout.addWidget(self.steps)
+        if not controls:
+            for widget in (self.steps.previous, self.steps.next, self.steps.play,
+                           self.steps.reset, self.steps.speed):
+                widget.hide()
 
     def load(self, sample, indices=None):
         self.sample = sample
@@ -83,9 +88,10 @@ class Cycle(QWidget):
         delete_children(self.visual)
         if stage == 0:
             self.visual.addWidget(card("Учебный текст", sample.data.decode(), detail=f"{len(sample.data)} байт UTF-8"))
-            self.visual.addWidget(card("Блоки по 8 байт", "\n".join(
-                f"P{i//8+1:02} · {hex_line(sample.data[i:i+8])}" for i in range(0, len(sample.data), 8)
-            ) or "∅", mono=True))
+            if self.detailed:
+                self.visual.addWidget(card("Блоки по 8 байт", "\n".join(
+                    f"P{i//8+1:02} · {hex_line(sample.data[i:i+8])}" for i in range(0, len(sample.data), 8)
+                ) or "∅", mono=True))
         elif stage in (1, 8):
             step = (4 if sample.loaded["method"] == "rsa-kem" else 5) if stage == 1 else 7
             self.visual.addWidget(exchange_diagram(sample, step, animate=self.window.animations, sent_only=stage == 1))
@@ -107,12 +113,16 @@ class Cycle(QWidget):
             heading = "Записано на диск" if stage == 6 else "Прочитано с диска"
             self.visual.addWidget(card(heading, f"v{value['version']} · вариант {value['suite_id']} · "
                                        f"{value['cipher']}/{value['mode']} · {value['method']}"))
-            flow(self.visual, card("Открытый обмен", "\n".join(f"{key} = {val}"
-                                  for key, val in value["exchange"].items()), mono=True),
-                 card("Соль и IV", "salt  " + hex_line(bytes.fromhex(value["salt"])) +
-                      "\nIV  " + value["iv"], mono=True))
-            self.visual.addWidget(card("Первые блоки шифртекста", hex_line(bytes.fromhex(value["ciphertext"])[:32]),
-                                       mono=True, detail=f"Полная длина: {len(value['ciphertext']) // 2} байт"))
+            if self.detailed:
+                flow(self.visual, card("Открытый обмен", "\n".join(f"{key} = {val}"
+                                      for key, val in value["exchange"].items()), mono=True),
+                     card("Соль и IV", "salt  " + hex_line(bytes.fromhex(value["salt"])) +
+                          "\nIV  " + value["iv"], mono=True))
+                self.visual.addWidget(card("Первые блоки шифртекста", hex_line(bytes.fromhex(value["ciphertext"])[:32]),
+                                           mono=True, detail=f"Полная длина: {len(value['ciphertext']) // 2} байт"))
+            else:
+                self.visual.addWidget(card("Содержимое контейнера", "Открытые параметры обмена и шифртекст.",
+                                           detail="Секретные параметры хранятся отдельно и не передаются в открытом JSON."))
         else:
             equal = sample.data == sample.restored
             flow(self.visual, card("Исходный файл", f"{len(sample.data)} байт"),
@@ -138,18 +148,44 @@ class Defense(QWidget):
         layout.addWidget(label("Этапы: ← / →. Пуск и пауза: пробел. Выход из полного экрана: Esc.", "muted"))
         self.stack = QStackedWidget()
         layout.addWidget(self.stack)
-        self.cycle = Cycle(window)
+        self.back = button("Назад", lambda: self.step(-1))
+        self.next = button("Далее", lambda: self.step(1), primary=True)
+        self.play_button = button("Пуск", self.play)
+        self.reset_button = button("Сброс", self.restart_cycle)
+        self.progress = label("", "eyebrow")
+        row(layout, self.back, self.next, self.play_button, self.reset_button, self.progress)
+        self.cycle = Cycle(window, controls=False)
         self.experiment = Experiment(window, "defense-series")
         self.checks = ChecksPanel(window, "defense-checks")
         for panel in (self.cycle, scroll(self.experiment), scroll(self.checks)):
             self.stack.addWidget(panel)
         self.scenario.currentIndexChanged.connect(self.start_show)
         self.depth.currentIndexChanged.connect(self.set_depth)
+        self.cycle.steps.changed.connect(self.update_progress)
         shortcuts = {"Left": lambda: self.step(-1), "Right": lambda: self.step(1), "Space": self.play}
         for key, action in shortcuts.items():
             shortcut = QShortcut(QKeySequence(key), self, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(action)
         self.start_show()
+
+    def restart_cycle(self):
+        self.cycle.steps.rewind()
+        self.update_progress()
+
+    def update_progress(self, *_):
+        if self.stack.currentWidget() is not self.cycle:
+            self.progress.setText("")
+            self.back.setEnabled(False)
+            self.next.setEnabled(False)
+            self.play_button.setEnabled(False)
+            return
+        total = self.cycle.steps.choice.count()
+        position = self.cycle.steps.index
+        self.progress.setText(f"Этап {position + 1:02} / {total:02}")
+        self.back.setEnabled(position > 0)
+        self.next.setEnabled(position < total - 1)
+        self.play_button.setEnabled(total > 1)
+        self.play_button.setText("Пауза" if self.cycle.steps.timer.isActive() else "Пуск")
 
     def step(self, delta):
         if self.stack.currentWidget() is self.cycle:
@@ -158,10 +194,17 @@ class Defense(QWidget):
     def play(self):
         if self.stack.currentWidget() is self.cycle:
             self.cycle.steps.toggle()
+            self.play_button.setText("Пауза" if self.cycle.steps.timer.isActive() else "Пуск")
 
     def set_depth(self, *_):
         if self.sample is not None:
-            self.cycle.load(self.sample, range(len(STAGES)) if self.depth.currentIndex() else SHORT)
+            stage = self.cycle.indices[self.cycle.steps.index]
+            self.cycle.detailed = bool(self.depth.currentIndex())
+            indices = range(len(STAGES)) if self.cycle.detailed else SHORT
+            self.cycle.load(self.sample, indices)
+            if stage in indices:
+                self.cycle.steps.select(indices.index(stage))
+            self.update_progress()
 
     def start_show(self, *_):
         selected = self.scenario.currentIndex()
@@ -169,14 +212,17 @@ class Defense(QWidget):
         self.depth.setEnabled(selected < 2)
         if selected >= 2:
             self.cycle.steps.pause()
+            self.update_progress()
             if selected == 2:
                 self.experiment.run_single()
             return
         method = ("rsa-kem", "dh")[selected]
-        self.sample = lesson.build(method)
+        self.sample = self.window.session_for(method=method).lesson(method)
         self.set_depth()
+        self.cycle.steps.select(0)
         self.cycle.steps.choice.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.start.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.update_progress()
 
     def launch(self, selected):
         if self.scenario.currentIndex() == selected:
