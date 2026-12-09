@@ -88,7 +88,8 @@ def _receiver_secret(value: dict, receiver: dict) -> int:
     return dh_shared(p, b, exchange["A"])
 
 
-def encrypt(data: bytes, receiver: dict, *, example=False, randomize_example=False) -> tuple[dict, dict]:
+def encrypt(data: bytes, receiver: dict, *, example=False, randomize_example=False,
+            trace=None) -> tuple[dict, dict]:
     """Прогон обеих сторон; секреты возвращает только в учебном примере."""
     public = _receiver_public(receiver)
     method = receiver["method"]
@@ -112,7 +113,7 @@ def encrypt(data: bytes, receiver: dict, *, example=False, randomize_example=Fal
     value = {
         **container.HEADER, "method": method, "exchange": exchange,
         "salt": salt.hex(), "iv": iv.hex(),
-        "ciphertext": encrypt_cbc(data, key, iv).hex(),
+        "ciphertext": encrypt_cbc(data, key, iv, trace=trace).hex(),
     }
     container.validate(value)
     incoming = _receiver_secret(value, receiver)
@@ -125,13 +126,13 @@ def encrypt(data: bytes, receiver: dict, *, example=False, randomize_example=Fal
     return value, details
 
 
-def decrypt(value: dict, receiver: dict) -> bytes:
+def decrypt(value: dict, receiver: dict, *, trace=None) -> bytes:
     salt, iv, data = container.validate(value)
     secret = _receiver_secret(value, receiver)
     method = value["method"]
     modulus = value["exchange"]["n" if method == "rsa-kem" else "p"]
     key = derive_key(secret, modulus, method, container.SUITE, salt)
-    return decrypt_cbc(data, key, iv)
+    return decrypt_cbc(data, key, iv, trace=trace)
 
 
 def encrypt_file(source: Path, target: Path, receiver_path: Path, method: str,
