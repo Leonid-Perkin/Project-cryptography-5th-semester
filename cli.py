@@ -13,6 +13,7 @@ from core.pipeline import decrypt_file, demo, encrypt_file
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="КТ2 · вариант 2 · Магма CBC")
     commands = parser.add_subparsers(dest="command")
+    commands.add_parser("setup", help="Подготовить окружение без запуска приложения")
     commands.add_parser("gui", help="Открыть графический интерфейс")
     commands.add_parser("test", help="Запустить автоматические тесты")
     run = commands.add_parser("demo", help="Показать полный цикл на учебных данных")
@@ -33,8 +34,18 @@ def main(argv: list[str] | None = None) -> int:
     research.add_argument("output", type=Path)
     research.add_argument("--seed", type=int, default=20261209)
     research.add_argument("--count", type=int, default=30)
+    argv = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(argv)
     try:
+        if args.command in (None, "gui", "setup", "test", "research"):
+            from environment import PROJECT, environment_path, launch_python, prepare
+
+            if args.command == "setup":
+                print(f"Окружение готово: {prepare(environment_path())}")
+                return 0
+            python = launch_python()
+            if python is not None:
+                return subprocess.call([str(python), str(PROJECT / "main.py"), *argv])
         if args.command in (None, "gui"):
             from gui.main_window import run_app
             return run_app()
@@ -76,6 +87,10 @@ def main(argv: list[str] | None = None) -> int:
             passed = sum(trial.matches for trial in trials)
             print(f"Теория и контроль подтверждены: {passed}/{len(trials)}.")
             return int(passed != len(trials))
+    except subprocess.CalledProcessError:
+        print("Не удалось подготовить окружение. Проверьте venv, pip и доступ к источнику пакетов.",
+              file=sys.stderr)
+        return 2
     except (OSError, ValueError, ImportError) as error:
         print(f"Ошибка: {error}", file=sys.stderr)
         return 2
