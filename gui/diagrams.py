@@ -22,8 +22,9 @@ class Feistel(QWidget):
         self.slider.setTickInterval(1)
         self.slider.setToolTip("Выбрать любой из 32 раундов")
         self.round_name = label("", "eyebrow")
-        controls = row(layout, self.round_name, button("← Раунд", lambda: self.slider.setValue(self.slider.value() - 1)),
-                       self.slider, button("Раунд →", lambda: self.slider.setValue(self.slider.value() + 1)))
+        controls = row(layout, self.round_name,
+                       button("Пред. раунд", lambda: self.slider.setValue(self.slider.value() - 1)),
+                       self.slider, button("След. раунд", lambda: self.slider.setValue(self.slider.value() + 1)))
         controls.setStretch(2, 1)
         self.steps = Steps(OPERATIONS, speed=650, pause_at_end=False)
         layout.addWidget(self.steps)
@@ -75,7 +76,7 @@ class Feistel(QWidget):
                                 + ("обратный порядок ключей" if self.reverse else "прямой порядок ключей"))
         strings = [f"L  {L:08x}\nR  {R:08x}\nK  {K:08x}", f"{total:08x}", f"{substituted:08x}",
                    f"{rotated:08x}", f"{mixed:08x}", f"L′  {new_l:08x}\nR′  {new_r:08x}"]
-        details = ["K — учебный раундовый ключ", "(R + K) mod 2³²", "8 замен от младшего полубайта",
+        details = ["K: учебный раундовый ключ", "(R + K) mod 2³²", "8 замен от младшего полубайта",
                    "Циклический сдвиг ROL₁₁", "ROL₁₁ ⊕ L",
                    "G*: без перестановки" if number == 32 else "G: L′ = R; R′ = результат XOR"]
         old_fields = self.events[index - 1][1:] if index else ()
@@ -293,7 +294,7 @@ def hkdf_diagram(sample, stage=2):
               mono=True, tone="secret", detail="HMAC-SHA-256(salt, IKM)"),
          card("Expand · 256 бит", hex_line(key) if stage >= 2 else "ожидает шага", active=stage == 2,
               mono=True, tone="secret", detail=context.decode() + " + байт 01"))
-    layout.addWidget(label("Учебный параллельный расчёт. Итог сверяется с неизменённой KDF преподавателя.",
+    layout.addWidget(label("Учебный расчёт сверен с KDF преподавателя.",
                            "muted"))
     return widget
 
@@ -308,10 +309,10 @@ def padding_diagram(data, *, remove=False):
         action, formula = "Проверка и снятие", f"Последний байт = {count:02x} → проверены {count} байт хвоста"
     else:
         action, formula = "Расчёт длины", f"8 − ({len(original)} mod 8) = {count}"
-    output = "Восстановленный хвост" if remove else "Добавлено · учебные байты"
+    output = "Восстановленный хвост" if remove else "Байты дополнения"
     flow(layout, card("Последний блок" if remove else "Исходный хвост",
                       hex_line(padded[-8:] if remove else original[-8:]), mono=True),
-         card(action, formula, detail="В режиме CBC длина блока — 8 байт."),
+         card(action, formula),
          card(output, hex_line(original[-8:] if remove else padded[-count:]),
               active=True, mono=True, tone="ok"))
     tiles = QHBoxLayout()

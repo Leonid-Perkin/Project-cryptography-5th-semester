@@ -143,9 +143,9 @@ class Steps(QWidget):
     def __init__(self, names=(), *, speed=1200, compact=False, pause_at_end=True):
         super().__init__()
         self.pause_at_end = pause_at_end
-        self.previous = button("← Назад", lambda: self.go(-1))
-        self.next = button("Далее →", lambda: self.go(1), primary=True)
-        self.play = button("▶ Пуск", self.toggle)
+        self.previous = button("Назад", lambda: self.go(-1))
+        self.next = button("Далее", lambda: self.go(1), primary=True)
+        self.play = button("Пуск", self.toggle)
         self.reset = button("Сброс", self.rewind)
         self.choice = QComboBox()
         self.choice.setMinimumContentsLength(12)
@@ -211,11 +211,11 @@ class Steps(QWidget):
             if self.pause_at_end and self.index == self.choice.count() - 1:
                 self.select(0)
             self.timer.start()
-            self.play.setText("‖ Пауза")
+            self.play.setText("Пауза")
 
     def pause(self):
         self.timer.stop()
-        self.play.setText("▶ Пуск")
+        self.play.setText("Пуск")
 
     def refresh(self, position):
         total = self.choice.count()
@@ -246,7 +246,7 @@ class BitGrid(QWidget):
         self.frequencies = frequencies
         self.editable = editable
         self.setMinimumHeight(116)
-        self.setToolTip("Строка — байт (0–7), столбец — бит в байте от старшего к младшему.")
+        self.setToolTip("Строки: байты 0–7. Столбцы: биты от старшего к младшему.")
 
     def area(self):
         return QRectF(25, 16, self.width() - 27, self.height() - 18)

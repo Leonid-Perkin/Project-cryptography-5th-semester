@@ -31,7 +31,7 @@ class Bars(QWidget):
         super().__init__()
         self.names, self.data = names, data
         self.setMinimumHeight(190)
-        self.setToolTip("Число изменившихся битов. Штрих — ориентир 32 бита; усы — минимум и максимум.")
+        self.setToolTip("Диапазон от минимума до максимума. Пунктир отмечает 32 бита.")
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -44,8 +44,11 @@ class Bars(QWidget):
         painter.drawText(4, 14, "бит")
         for value in (0, 32, 64):
             y = 20 + height * (1 - value / 64)
-            painter.setPen(QPen(text, 1, Qt.PenStyle.DashLine if value == 32 else Qt.PenStyle.DotLine))
-            painter.drawLine(31, int(y), self.width() - 3, int(y))
+            if value != 64:
+                guide = self.palette().color(QPalette.ColorRole.Mid)
+                guide.setAlpha(125)
+                painter.setPen(QPen(guide, 1, Qt.PenStyle.DashLine if value == 32 else Qt.PenStyle.SolidLine))
+                painter.drawLine(31, int(y), self.width() - 3, int(y))
             painter.setPen(text)
             painter.drawText(2, int(y) + 4, str(value))
         column = width / len(self.names)
@@ -163,8 +166,8 @@ class Experiment(QWidget):
         compared = BitGrid(bits(mask(trial, index)))
         lines = QHBoxLayout()
         for title, grid, detail in (
-                ("Вход · выбрать бит", selected, f"Бит MSB0: {trial.bit}" if trial.bit is not None else "Без ошибки"),
-                ("Результат · XOR-маска", compared, f"{trial.distances[index]} бит · {trial.distances[index]/64:.1%}")):
+                ("Входной блок", selected, f"Бит MSB0: {trial.bit}" if trial.bit is not None else "Без ошибки"),
+                ("XOR-маска", compared, f"{trial.distances[index]} бит ({trial.distances[index]/64:.1%})")):
             panel = card(title, detail)
             panel.layout().addWidget(grid)
             lines.addWidget(panel, 1)
@@ -216,16 +219,16 @@ class Experiment(QWidget):
         delete_children(self.series_body)
         values = list(research.summary(self.series_records))
         selected = [value for value in values if value[0] == case]
-        self.series_body.addWidget(label("Среднее и диапазон · " + case, "eyebrow"))
+        self.series_body.addWidget(label(f"Изменившиеся биты ({case})", "eyebrow"))
         self.series_body.addWidget(Bars([f"{prefix(case)}{i}" for _, i, *_ in selected],
                                         [tuple(value[2:]) for value in selected]))
         summary = "  ·  ".join(f"{prefix(case)}{block}: {low} / {mean:.1f} / {high}"
                               for _, block, mean, low, high in selected)
         self.series_body.addWidget(label("Мин. / среднее / макс.   " + summary, "muted"))
-        heat = card(f"Частота изменения · {prefix(case)}{index+1}", "Доля из 30 сообщений по каждому биту")
+        heat = card(f"Частота изменения в {prefix(case)}{index+1}", "Доля из 30 сообщений по каждому биту")
         heat.layout().addWidget(BitGrid(frequencies(trials, index), frequencies=True))
         self.series_body.addWidget(heat)
-        self.series_body.addWidget(label(f"Сравнение трёх сценариев · блок результата {index+1}", "eyebrow"))
+        self.series_body.addWidget(label(f"Сценарии для блока {index+1}", "eyebrow"))
         metrics = [(scenario, *rest) for scenario, block, *rest in values
                    if block == index + 1 and scenario != "Контроль"]
         self.series_body.addWidget(Bars([f"{scenario} → {prefix(scenario)}{index+1}" for scenario, *_ in metrics],

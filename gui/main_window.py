@@ -123,10 +123,10 @@ class MainWindow(QMainWindow):
         self.exchange_page("dh")
         self.kdf_page()
         self.page("research", "Исследование CBC",
-                  "Синтетические данные · фиксированный тестовый ключ и IV.").addWidget(Experiment(self))
-        checks = self.page("checks", "Проверки", "Запуск pytest в дочернем процессе выбранного Python.")
+                  "Синтетические сообщения с фиксированными ключом и IV.").addWidget(Experiment(self))
+        checks = self.page("checks", "Проверки")
         checks.addWidget(ChecksPanel(self))
-        defense = self.page("defense", "Режим защиты", "Интерактивная демонстрация · учебные данные.", fixed=True)
+        defense = self.page("defense", "Режим защиты", "Встроенные учебные примеры.", fixed=True)
         self.defense = Defense(self)
         defense.addWidget(self.defense, 1)
         QShortcut(QKeySequence("F11"), self, activated=self.toggle_full_screen)
@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
         for item, symbol in self.nav_buttons.values():
             item.setIcon(theme.icon(symbol, colors["accent"]))
 
-    def page(self, key, title, description, *, fixed=False):
+    def page(self, key, title, description="", *, fixed=False):
         content = QWidget(objectName="page")
         root = content if fixed else scroll(content)
         self.routes[key] = root
@@ -200,9 +200,9 @@ class MainWindow(QMainWindow):
         layout.setSpacing(10)
         if not fixed:
             layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        layout.addWidget(label("КРИПТОГРАФИЧЕСКАЯ ЛАБОРАТОРИЯ", "eyebrow"))
         layout.addWidget(label(title, "heading"))
-        layout.addWidget(label(description, "muted"))
+        if description:
+            layout.addWidget(label(description, "muted"))
         return layout
 
     def work(self, name, action, status, job, show):
@@ -223,18 +223,18 @@ class MainWindow(QMainWindow):
             status.setText(show(result))
 
     def overview(self):
-        layout = self.page("overview", "Магма CBC", "КТ2 · вариант 02. Проследите путь байтов от сообщения до восстановления.")
+        layout = self.page("overview", "Магма CBC")
         tiles = QGridLayout()
         for index, (title, value, detail) in enumerate((
                 ("Магма", "256 бит", "Ключ блочного шифра"),
                 ("CBC", "64 бита", "Блок и вектор IV"),
-                ("Фейстель", "32 раунда", "Последний — без перестановки"),
+                ("Сеть Фейстеля", "32 раунда", "В последнем раунде нет перестановки"),
                 ("HKDF-SHA-256", "Extract → Expand", "Выработка ключа"),
                 ("RSA-KEM", "Инкапсуляция", "Отправитель и получатель"),
                 ("Диффи — Хеллман", "Обмен A и B", "Независимые общие секреты"))):
             tiles.addWidget(card(title, value, detail=detail), index // 3, index % 3)
         layout.addLayout(tiles)
-        layout.addWidget(label("МАРШРУТ ДАННЫХ · НАЖМИТЕ НА ЭТАП", "eyebrow"))
+        layout.addWidget(label("Маршрут данных", "eyebrow"))
 
         def link(title, route):
             return button(title, lambda: self.open(route))
@@ -243,7 +243,6 @@ class MainWindow(QMainWindow):
         layout.addWidget(label("↓  Дополненные блоки и ключ передаются в Магму CBC", "muted"))
         flow(layout, link("05 · Магма CBC", "cbc"), link("06 · Контейнер", "encrypt"),
              link("07 · Восстановление", "decrypt"))
-        layout.addWidget(card("Демонстрация", "Готовые сообщения и реальные вычисления; файлы создаются автоматически."))
         row(layout, button("Показ RSA-KEM", lambda: self.show_defense(0), primary=True),
             button("Показ DH", lambda: self.show_defense(1)), button("Опыт CBC", lambda: self.show_defense(2)))
         layout.addWidget(label("Учебные параметры. CBC без MAC не проверяет целостность; DH без аутентификации не "
@@ -252,14 +251,13 @@ class MainWindow(QMainWindow):
     def file_page(self, *, encrypt):
         title = "Шифрование" if encrypt else "Расшифрование"
         route = "encrypt" if encrypt else "decrypt"
-        layout = self.page(route, title, "Работа с файлами или пошаговый разбор короткого учебного сообщения.")
+        layout = self.page(route, title)
         tabs = QTabWidget()
         layout.addWidget(tabs)
         files = QWidget()
         file_layout = QVBoxLayout(files)
         tabs.addTab(files, "Файловый цикл")
         form = QFormLayout()
-        file_layout.addWidget(label("01 · ВХОДНЫЕ ДАННЫЕ", "eyebrow"))
         file_layout.addLayout(form)
         method = QComboBox()
         method.addItems(["RSA-KEM", "Диффи — Хеллман"])
@@ -290,12 +288,11 @@ class MainWindow(QMainWindow):
             file_layout.addWidget(label("Можно загрузить закрытые параметры RSA либо JSON группы DH с p и g.", "muted"))
         action = button("Зашифровать" if encrypt else "Расшифровать", primary=True)
         row(file_layout, action)
-        file_layout.addWidget(label("02 · ПРОЦЕСС", "eyebrow"))
         flow(file_layout, card("Вход", "Файл и способ обмена" if encrypt else "Контейнер и параметры"),
              card("Операции", "Секрет → HKDF → PKCS#7 → CBC" if encrypt else "Секрет → HKDF → CBC → PKCS#7"),
              card("Выход", "Открытый JSON" if encrypt else "Восстановленные байты"))
         status = label("Ожидает запуска.", "eyebrow")
-        file_layout.addWidget(label("03 · РЕЗУЛЬТАТ", "eyebrow"))
+        file_layout.addWidget(label("Результат", "eyebrow"))
         file_layout.addWidget(status)
         output = text_box()
         file_layout.addWidget(output)
@@ -329,14 +326,18 @@ class MainWindow(QMainWindow):
 
         lab = QWidget()
         learning = QVBoxLayout(lab)
-        tabs.addTab(lab, "Учебный текст · шаги")
+        tabs.addTab(lab, "Учебный текст")
         message = QLineEdit(lesson.MESSAGE)
-        message.setPlaceholderText("Короткое сообщение до 256 байт UTF-8")
         selection = QComboBox()
         selection.addItems(["RSA-KEM", "Диффи — Хеллман"])
-        row(learning, label("01 · Вход", "eyebrow"), selection)
+        mechanism = label("Получение секрета")
+        mechanism.setBuddy(selection)
+        row(learning, mechanism, selection)
+        message_label = label("Сообщение (до 256 байт UTF-8)")
+        message_label.setBuddy(message)
+        learning.addWidget(message_label)
         learning.addWidget(message)
-        learning.addWidget(label("Синтетический режим: не вводите реальные секреты или приватные сообщения.", "muted"))
+        learning.addWidget(label("Не вводите конфиденциальные данные.", "muted"))
         phase = label("", "eyebrow")
         indices = tuple(range(7)) if encrypt else tuple(range(7, 12))
         cycle = Cycle(self, indices)
@@ -351,7 +352,7 @@ class MainWindow(QMainWindow):
             cycle.load(sample)
             if finish:
                 cycle.finish()
-            phase.setText(f"02 · Процесс / 03 · Результат   ·   исходные данные: {len(sample.data)} байт UTF-8.")
+            phase.setText(f"Размер сообщения: {len(sample.data)} байт UTF-8.")
         row(learning, button("Начать по шагам", prepare, primary=True),
             button("Выполнить весь процесс", lambda: prepare(True)))
         learning.addWidget(phase)
@@ -359,7 +360,7 @@ class MainWindow(QMainWindow):
         prepare()
 
     def magma_page(self):
-        layout = self.page("magma", "Сеть Фейстеля", "Магма · трасса реальных раундов. Лишь учебные блоки и ключи.")
+        layout = self.page("magma", "Сеть Фейстеля", "Используйте учебный ключ.")
         block, key = QLineEdit(lesson.VECTOR_BLOCK), QLineEdit(lesson.VECTOR_KEY)
         direction = QComboBox()
         direction.addItems(["Шифрование · K1 → K32", "Расшифрование · K32 → K1"])
@@ -417,11 +418,11 @@ class MainWindow(QMainWindow):
         key_edit.setText(key.hex())
         self.magma.load(block, key, reverse)
         self.magma.show()
-        self.magma_status.setText("Трасса блока из CBC · переходите по раундам и операциям.")
+        self.magma_status.setText("Блок из цепочки CBC.")
         self.open("magma")
 
     def cbc_page(self):
-        layout = self.page("cbc", "Цепочка CBC", "Разберите, что поступает в XOR и как Cᵢ связывает соседние блоки.")
+        layout = self.page("cbc", "Цепочка CBC")
         direction = QComboBox()
         direction.addItems(["Шифрование", "Расшифрование"])
         message = QLineEdit(lesson.MESSAGE)
@@ -437,7 +438,7 @@ class MainWindow(QMainWindow):
                 if current is None or current.data.decode("utf-8") != text:
                     current = lesson.build("dh", text)
                 diagram.load(current, reverse=bool(direction.currentIndex()))
-                status.setText("Цепочка готова · переходите по блокам и операциям.")
+                status.setText("Цепочка готова.")
             except ValueError as error:
                 status.setText(str(error))
         row(layout, direction, button("Разобрать блоки", render, primary=True))
@@ -449,19 +450,14 @@ class MainWindow(QMainWindow):
     def exchange_page(self, method):
         rsa = method == "rsa-kem"
         layout = self.page("rsa" if rsa else "dh", "RSA-KEM" if rsa else "Диффи — Хеллман",
-                           "Учебная диаграмма двух участников. Открытый канал отделён от секретных данных.")
+                           "Учебные параметры.")
         steps = Steps(RSA_STAGES if rsa else DH_STAGES, speed=1600)
         canvas = QVBoxLayout()
         model = lesson.build(method)
-        states = label("Учебные параметры · шаг 1.", "eyebrow")
 
         def render(index):
             delete_children(canvas)
             canvas.addWidget(exchange_diagram(model, index, animate=self.animations))
-            if index == 7:
-                states.setText("Секреты и ключи совпали.")
-            else:
-                states.setText(f"Учебные параметры · шаг {index+1}.")
 
         def restart():
             nonlocal model
@@ -469,14 +465,13 @@ class MainWindow(QMainWindow):
             steps.rewind()
             render(0)
         row(layout, button("Выполнить учебный обмен", restart, primary=True))
-        layout.addWidget(states)
         layout.addWidget(steps)
         layout.addLayout(canvas)
         steps.changed.connect(render)
         render(0)
 
     def kdf_page(self):
-        layout = self.page("kdf", "HKDF и PKCS#7", "Две разные операции: выработка ключа и подготовка последнего блока.")
+        layout = self.page("kdf", "HKDF и PKCS#7")
         tabs = QTabWidget()
         self.kdf_tabs = tabs
         layout.addWidget(tabs)

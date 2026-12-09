@@ -83,7 +83,7 @@ class Cycle(QWidget):
         delete_children(self.visual)
         if stage == 0:
             self.visual.addWidget(card("Учебный текст", sample.data.decode(), detail=f"{len(sample.data)} байт UTF-8"))
-            self.visual.addWidget(card("Байты · блоки по 8", "\n".join(
+            self.visual.addWidget(card("Блоки по 8 байт", "\n".join(
                 f"P{i//8+1:02} · {hex_line(sample.data[i:i+8])}" for i in range(0, len(sample.data), 8)
             ) or "∅", mono=True))
         elif stage in (1, 8):
@@ -111,7 +111,7 @@ class Cycle(QWidget):
                                   for key, val in value["exchange"].items()), mono=True),
                  card("Соль и IV", "salt  " + hex_line(bytes.fromhex(value["salt"])) +
                       "\nIV  " + value["iv"], mono=True))
-            self.visual.addWidget(card("Шифртекст · первые блоки", hex_line(bytes.fromhex(value["ciphertext"])[:32]),
+            self.visual.addWidget(card("Первые блоки шифртекста", hex_line(bytes.fromhex(value["ciphertext"])[:32]),
                                        mono=True, detail=f"Полная длина: {len(value['ciphertext']) // 2} байт"))
         else:
             equal = sample.data == sample.restored
@@ -134,9 +134,8 @@ class Defense(QWidget):
         self.depth = QComboBox()
         self.depth.addItems(["Краткий показ", "Подробный показ"])
         self.start = button("Начать заново", self.start_show, primary=True)
-        row(layout, self.scenario, self.depth, self.start, button("Полный экран · F11", window.toggle_full_screen))
-        self.status = label("Стрелки — этапы · Пробел — воспроизведение · Esc — выход из полного экрана.", "muted")
-        layout.addWidget(self.status)
+        row(layout, self.scenario, self.depth, self.start, button("Полный экран (F11)", window.toggle_full_screen))
+        layout.addWidget(label("Этапы: ← / →. Пуск и пауза: пробел. Выход из полного экрана: Esc.", "muted"))
         self.stack = QStackedWidget()
         layout.addWidget(self.stack)
         self.cycle = Cycle(window)
