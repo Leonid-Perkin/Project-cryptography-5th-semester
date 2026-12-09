@@ -424,3 +424,10 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# КТ2: локальные ключи и результаты демонстрационного запуска
+*.kt2-private
+*.kt2.json
+.pytest_cache/
+.venv/
+.coverage
