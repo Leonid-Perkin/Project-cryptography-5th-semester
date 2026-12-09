@@ -107,7 +107,7 @@ def save_csv(trials: list[Trial], path: Path) -> None:
               "changed_input_hex", "output_hex", "changed_output_hex", "output_block",
               "changed_bits", "fraction", "theory_matches"]
     with path.open("x", encoding="utf-8", newline="") as stream:
-        writer = csv.writer(stream)
+        writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(header)
         for trial in trials:
             block = {"P₂": 2, "C₂": 2, "IV": 0, "Контроль": None}[trial.scenario]
@@ -120,7 +120,7 @@ def save_csv(trials: list[Trial], path: Path) -> None:
 
 def save_summary(trials: list[Trial], path: Path) -> None:
     with path.open("x", encoding="utf-8", newline="") as stream:
-        writer = csv.writer(stream)
+        writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(["scenario", "block", "mean", "min", "max"])
         writer.writerows(summary(trials))
 

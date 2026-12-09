@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from io import BytesIO
 
 from core.container import METHODS
 from core.pipeline import decrypt_file, demo, encrypt_file
@@ -58,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:
             print("Файл сохранён. " + ("Побайтное совпадение подтверждено." if result else
                                       "Сравнение с исходным файлом не выполнялось."))
         elif args.command == "research":
+            from matplotlib import rc_context
             from matplotlib.figure import Figure
             from research.cbc_errors import plot, save_csv, save_summary, series
             trials = series(args.seed, args.count)
@@ -66,8 +68,11 @@ def main(argv: list[str] | None = None) -> int:
             save_summary(trials, args.output / "summary.csv")
             figure = Figure(figsize=(10, 7), layout="constrained")
             plot(trials, figure)
+            image = BytesIO()
+            with rc_context({"svg.hashsalt": "magma-cbc"}):
+                figure.savefig(image, format="svg", metadata={"Date": None})
             with (args.output / "cbc-errors.svg").open("xb") as stream:
-                figure.savefig(stream, format="svg", metadata={"Date": None})
+                stream.write(b"\n".join(line.rstrip() for line in image.getvalue().splitlines()) + b"\n")
             passed = sum(trial.matches for trial in trials)
             print(f"Теория и контроль подтверждены: {passed}/{len(trials)}.")
             return int(passed != len(trials))
