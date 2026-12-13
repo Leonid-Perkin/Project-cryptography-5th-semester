@@ -2,6 +2,12 @@
 import json
 import sys
 from dataclasses import dataclass
+# ============================================================
+# Общая часть GUI: навигация, запуск задач и страницы зон 1–5.
+# Назначение модуля:
+#   - связывать экраны с учебным сеансом и криптографическим ядром;
+#   - обеспечивать файловые действия и переходы между визуализаторами.
+# ============================================================
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, QSettings, QSignalBlocker, QSize, Qt, QThreadPool, Signal, Slot
@@ -162,6 +168,7 @@ class MainWindow(QMainWindow):
         self.scale_ui(self.font_size)
 
     def session_for(self, message=None, method=None):
+        # Зона 5 — получить общий учебный сеанс для выбранных экранов и алгоритмов.
         """Один сеанс для всех страниц: одинаковые сообщение, соль, IV и трассы."""
         data = (self.session.data if self.session else lesson.MESSAGE) if message is None else message
         if isinstance(data, str):
@@ -325,6 +332,7 @@ class MainWindow(QMainWindow):
                                "подтверждает личность другой стороны.", "muted"))
 
     def file_page(self, *, encrypt):
+        # Зона 5 — GUI вызывает файловый конвейер; криптографические вычисления остаются в core.
         title = "Шифрование" if encrypt else "Расшифрование"
         route = "encrypt" if encrypt else "decrypt"
         layout = self.page(route, title)
@@ -437,6 +445,7 @@ class MainWindow(QMainWindow):
         prepare()
 
     def magma_page(self):
+        # Зона 1 — экран трассировки Магмы и контрольного вектора.
         layout = self.page("magma", "Сеть Фейстеля")
         layout.setAlignment(Qt.AlignmentFlag(0))
         block, key = QLineEdit(lesson.VECTOR_BLOCK), QLineEdit(lesson.VECTOR_KEY)
@@ -519,6 +528,7 @@ class MainWindow(QMainWindow):
                                    "Не совпало с контрольным вектором. ") + details)
 
     def inspect_round(self, block, key, reverse, origin=None):
+        # Связь зон 2 и 1: передать вход выбранного блока CBC в экран Магмы.
         source = next(name for name, page in self.routes.items() if page is self.pages.currentWidget())
         defense = source == "defense"
         if origin is not None:
@@ -580,6 +590,7 @@ class MainWindow(QMainWindow):
         self.cbc_diagram.load(session.lesson(), reverse=bool(direction.currentIndex()))
 
     def cbc_page(self):
+        # Зона 2 — экран цепочного режима CBC и выбора механизма получения ключа.
         layout = self.page("cbc", "Цепочка CBC")
         layout.setAlignment(Qt.AlignmentFlag(0))
         direction = QComboBox()
@@ -608,6 +619,7 @@ class MainWindow(QMainWindow):
         render()
 
     def exchange_page(self, method):
+        # Зоны 3 и 4 — общая страница отображает RSA-KEM либо обмен DH.
         rsa = method == "rsa-kem"
         layout = self.page("rsa" if rsa else "dh", "RSA-KEM" if rsa else "Диффи — Хеллман",
                            "Учебные параметры.")
@@ -641,6 +653,7 @@ class MainWindow(QMainWindow):
         render(0)
 
     def kdf_page(self):
+        # Связь зон 3/4 и 5: показать HKDF; PKCS#7 относится к зоне 2.
         layout = self.page("kdf", "HKDF и PKCS#7")
         tabs = QTabWidget()
         self.kdf_tabs = tabs

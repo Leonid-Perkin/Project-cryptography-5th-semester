@@ -1,4 +1,8 @@
 """Проверка основных действий Qt без подключения к экрану."""
+# ============================================================
+# Общие GUI-проверки зон 1–5: отображение трасс, навигация
+# и взаимодействие экранов с учебным криптографическим ядром.
+# ============================================================
 import os
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -39,6 +43,7 @@ def _activate(window, page, label, expected):
 
 
 def test_gui_file_workflow_and_tutorial(app, tmp_path: Path, monkeypatch):
+    # Интеграционная проверка зон 1–5: GUI проходит файловый цикл и открывает трассы.
     window = MainWindow(QSettings(str(tmp_path / "view.ini"), QSettings.Format.IniFormat))
     window.resize(1280, 720)
     window.show()
@@ -127,6 +132,7 @@ def test_gui_file_workflow_and_tutorial(app, tmp_path: Path, monkeypatch):
     [("rsa-kem", {"n": 3233, "e": 17, "c": 855}, 123), ("dh", {"p": 23, "g": 5, "A": 8, "B": 19}, 2)],
 )
 def test_real_lesson_values(method, expected, secret):
+    # Зоны 3 и 4 — сверка встроенных примеров RSA-KEM и DH с расчётом ядра.
     sample = lesson.build(method, "12345678")
     assert sample.loaded["exchange"] == expected
     assert sample.example["secret_sender"] == sample.example["secret_receiver"] == secret
@@ -187,6 +193,7 @@ def test_padding_diagram_shows_complete_blocks(app, data):
 
 
 def test_shared_session_cbc_navigation_and_defense_depth(app, tmp_path: Path):
+    # Связь зон 1–5 — общий сеанс, переход CBC → Магма и возврат к прежнему шагу.
     window = MainWindow(QSettings(str(tmp_path / "shared.ini"), QSettings.Format.IniFormat))
     window.resize(1280, 720)
     window.show()
@@ -297,6 +304,7 @@ def test_defense_geometry_and_trace_navigation(app, tmp_path):
 @pytest.mark.parametrize("mechanism", [0, 1])
 @pytest.mark.parametrize("reverse", [False, True])
 def test_defense_cbc_returns_to_same_block(app, tmp_path, mechanism, reverse):
+    # Связь зон 2 и 1 — CBC открывает фактический блок Магмы и возвращается на прежнюю позицию.
     window = MainWindow(QSettings(str(tmp_path / "return.ini"), QSettings.Format.IniFormat))
     window.show()
     window.show_defense(mechanism)

@@ -1,4 +1,11 @@
 """Проверка открытого формата КТ2 и запись JSON без перезаписи файлов."""
+# ============================================================
+# Зона ответственности № 5 — формат контейнера и файловые записи
+# Ответственный: Карпов Кирилл Евгеньевич
+# Назначение модуля:
+#   - проверка структуры контейнера и полей обмена;
+#   - чтение JSON и безопасная запись новых файлов.
+# ============================================================
 import json
 import re
 from pathlib import Path
@@ -28,6 +35,7 @@ def hex_bytes(value, name: str, length: int | None = None) -> bytes:
 
 
 def validate(value: dict) -> tuple[bytes, bytes, bytes]:
+    # Зона 5 — проверка открытых полей RSA-KEM или DH до расшифрования.
     fields(value, HEADER.keys() | {"method", "salt", "iv", "ciphertext", "exchange"}, "Контейнер")
     for name, expected in HEADER.items():
         if type(value[name]) is not type(expected) or value[name] != expected:
@@ -70,6 +78,7 @@ def _unique_pairs(pairs):
 
 
 def read_json(path: Path) -> dict:
+    # Зона 5 — разбор JSON с отклонением повторяющихся имён полей.
     try:
         return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
@@ -78,6 +87,7 @@ def read_json(path: Path) -> dict:
 
 def write_new(path: Path, data: bytes) -> None:
     """Публикует полностью записанный файл, не заменяя существующее имя."""
+    # Зона 5 — публикация нового файла без перезаписи существующего.
     with NamedTemporaryFile(dir=path.parent, delete=False) as temp:
         temporary = Path(temp.name)
         try:

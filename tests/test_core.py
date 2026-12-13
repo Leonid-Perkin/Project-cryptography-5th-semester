@@ -15,7 +15,7 @@ VECTOR_BLOCK = bytes.fromhex("fedcba9876543210")
 VECTOR_CIPHER = bytes.fromhex("4ee901e5c2d8ca3d")
 ROOT = Path(__file__).resolve().parents[1]
 
-
+# Зона 1 — контрольный вектор, обратимость блока и 32 шага трассировки Магмы.
 def test_magma_vector_and_trace():
     rows = []
     assert magma.encrypt_block(VECTOR_BLOCK, VECTOR_KEY) == VECTOR_CIPHER
@@ -26,6 +26,7 @@ def test_magma_vector_and_trace():
     assert rows[-1][-2:] == (0x4ee901e5, 0xc2d8ca3d)
 
 
+# Интеграционная проверка зон 1–5 — файловый цикл для RSA-KEM и DH на граничных длинах.
 @pytest.mark.parametrize("size", [0, 1, 7, 8, 9, 17])
 @pytest.mark.parametrize("method", container.METHODS)
 def test_boundary_roundtrips(tmp_path, size, method):
@@ -38,6 +39,7 @@ def test_boundary_roundtrips(tmp_path, size, method):
     assert output.read_bytes() == plaintext
 
 
+# Интеграционная проверка зон 1–5 — произвольные байты проходят оба файловых алгоритма.
 @pytest.mark.parametrize("data", [bytes(range(256)), b"\0" * 40, Random(42).randbytes(65),
                                  "Диффи–Хеллман".encode()])
 @pytest.mark.parametrize("method", container.METHODS)
@@ -49,12 +51,14 @@ def test_arbitrary_bytes(data, method):
     assert pipeline.decrypt(value, receiver) == data
 
 
+# Зоны 3 и 4 — независимое получение одинакового секрета в учебных демонстрациях.
 @pytest.mark.parametrize("method", container.METHODS)
 def test_demo(method):
     value, _ = pipeline.demo(method)
     assert value["method"] == method
 
 
+# Интеграционная проверка зон 1–5 — CLI шифрует и восстанавливает данные в новом процессе.
 @pytest.mark.parametrize("method", container.METHODS)
 def test_second_process(tmp_path, method):
     data = bytes(range(256))
@@ -68,6 +72,7 @@ def test_second_process(tmp_path, method):
     assert "secret" not in target.read_text()
 
 
+# Зона 5 — проверка схемы и типов открытого контейнера.
 @pytest.mark.parametrize("field,bad", [
     ("version", 7), ("version", True), ("suite_id", 1), ("method", "bad"), ("method", []),
     ("cipher", "aes"), ("mode", "ctr"), ("salt", "00" * 31), ("iv", "00" * 7),
@@ -80,6 +85,7 @@ def test_reject_container_fields(field, bad):
         container.validate(value)
 
 
+# Зоны 3 и 4 — отклонение недопустимых параметров RSA-KEM и DH в контейнере.
 @pytest.mark.parametrize("method,field,bad", [
     ("rsa-kem", "c", 0), ("rsa-kem", "c", 3233), ("rsa-kem", "n", 3232),
     ("rsa-kem", "e", 4), ("rsa-kem", "n", 3599),
@@ -94,6 +100,7 @@ def test_reject_exchange(method, field, bad):
         pipeline.decrypt(value, receiver)
 
 
+# Зона 5 — повторяющиеся JSON-поля отклоняются при чтении контейнера.
 def test_read_rejects_duplicate_fields(tmp_path):
     path = tmp_path / "duplicate.json"
     path.write_text('{"version": 1, "version": 1}')
@@ -101,6 +108,7 @@ def test_read_rejects_duplicate_fields(tmp_path):
         container.read_json(path)
 
 
+# Зона 2 — проверка корректности и отказа на ошибочном дополнении PKCS#7.
 @pytest.mark.parametrize("data", [b"", b"\0" * 8, b"\x10" * 16, b"A" * 6 + b"\x03\x02"])
 def test_pkcs7_validates_last_block(data):
     with pytest.raises(ValueError):
@@ -110,10 +118,12 @@ def test_pkcs7_validates_last_block(data):
             modes.cbc_decrypt(lambda block: block, bytes(8), data)
 
 
+# Зона 2 — при длине, кратной блоку, PKCS#7 добавляет полный блок.
 def test_full_extra_padding_block():
     assert modes.pad(bytes(8), 8) == bytes(8) + b"\x08" * 8
 
 
+# Зона 5 — алгоритм Евклида, обратный элемент, mod_pow и тест простоты.
 def test_common_arithmetic():
     d, x, y = extended_gcd(-21, 14)
     assert d == -21*x + 14*y == 7
@@ -122,6 +132,7 @@ def test_common_arithmetic():
     assert miller_rabin(561, [2, 3, 5]) is False
 
 
+# Зона 5 — контейнерная запись не перезаписывает существующий файл.
 def test_file_outputs_not_overwritten(tmp_path):
     output = tmp_path / "existing"
     output.write_bytes(b"keep")
@@ -130,6 +141,7 @@ def test_file_outputs_not_overwritten(tmp_path):
     assert output.read_bytes() == b"keep"
 
 
+# Зона 4 — новый получатель DH с заданной группой проходит полный цикл.
 def test_independent_new_dh_receiver(tmp_path):
     source, receiver, target, group = (tmp_path / name for name in ("in", "key", "box", "group"))
     source.write_bytes(b"sample")
@@ -139,6 +151,7 @@ def test_independent_new_dh_receiver(tmp_path):
     assert pipeline.decrypt(value, container.read_json(receiver)) == b"sample"
 
 
+# Зона 2 — исследовательские сценарии подтверждают распространение ошибки CBC.
 @pytest.mark.parametrize("scenario", SCENARIOS)
 @pytest.mark.parametrize("bit", [0, 7, 8, 63])
 def test_cbc_fault_effects(scenario, bit):
@@ -150,6 +163,7 @@ def test_cbc_fault_effects(scenario, bit):
         assert trial.distances == (1, 0, 0, 0)
 
 
+# Связь зон 2 и 5 — воспроизводимость CBC-опытов и интеграционной серии.
 def test_series_reproducible():
     trials = series()
     assert trials == series()

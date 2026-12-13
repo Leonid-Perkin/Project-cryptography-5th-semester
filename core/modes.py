@@ -1,4 +1,11 @@
 """ЛР5. Режим CBC и дополнение PKCS#7."""
+# ============================================================
+# Зона ответственности № 2 — режим CBC
+# Ответственный: Исмаилов Эльнур Фархадович
+# Назначение модуля:
+#   - дополнение и снятие PKCS#7;
+#   - цепочное шифрование и расшифрование с IV и XOR.
+# ============================================================
 
 
 def _as_bytes(value):
@@ -8,11 +15,13 @@ def _as_bytes(value):
 
 
 def _xor(left, right):
+    # Зона 2 — побитовое сложение двух блоков по XOR.
     return bytes(a ^ b for a, b in zip(left, right))
 
 
 def pad(data, block_size):
     """Дополняет data по PKCS#7 до кратности block_size; возвращает bytes."""
+    # Зона 2 — для кратной длины добавляется полный блок дополнения.
     data = _as_bytes(data)
     if not isinstance(block_size, int) or isinstance(block_size, bool):
         raise ValueError("размер блока должен быть целым числом")
@@ -24,6 +33,7 @@ def pad(data, block_size):
 
 def unpad(data, block_size):
     """Снимает набивку PKCS#7; ValueError на неверной набивке."""
+    # Зона 2 — проверяются длина и все байты хвоста до его снятия.
     data = _as_bytes(data)
     if type(block_size) is not int or not 1 <= block_size <= 255:
         raise ValueError("размер блока должен быть от 1 до 255")
@@ -39,6 +49,8 @@ def unpad(data, block_size):
 
 def cbc_encrypt(encrypt_block, iv, data, *, trace=None):
     """Режим CBC, зашифрование. Дополняет data по PKCS#7; iv - один блок; возвращает bytes."""
+    # Зона 2 — Pᵢ XOR Cᵢ₋₁; результат шифрования становится следующим Cᵢ₋₁.
+    # Связь зон 2 и 1: переданная функция encrypt_block выполняет Магму.
     iv = _as_bytes(iv)
     data = _as_bytes(data)
     block_size = len(iv)
@@ -47,6 +59,7 @@ def cbc_encrypt(encrypt_block, iv, data, *, trace=None):
     data = pad(data, block_size)
     previous = iv
     result = bytearray()
+    # Зона 2 — разбиение дополненного сообщения на равные блоки; первый previous — IV.
     for start in range(0, len(data), block_size):
         plain = data[start:start + block_size]
         block = _xor(plain, previous)
@@ -62,6 +75,8 @@ def cbc_encrypt(encrypt_block, iv, data, *, trace=None):
 
 def cbc_decrypt(decrypt_block, iv, data, *, trace=None):
     """Режим CBC, расшифрование. Снимает набивку; ValueError на неверной длине или набивке."""
+    # Зона 2 — Dₖ(Cᵢ) XOR Cᵢ₋₁; затем проверяется и снимается PKCS#7.
+    # Связь зон 2 и 1: переданная функция decrypt_block выполняет Магму.
     iv = _as_bytes(iv)
     data = _as_bytes(data)
     block_size = len(iv)
@@ -71,6 +86,7 @@ def cbc_decrypt(decrypt_block, iv, data, *, trace=None):
         raise ValueError("шифртекст должен содержать один или несколько полных блоков")
     previous = iv
     result = bytearray()
+    # Зона 2 — каждый предыдущий шифроблок (или IV для первого) связывает соседние блоки.
     for start in range(0, len(data), block_size):
         block = data[start:start + block_size]
         decoded = _as_bytes(decrypt_block(block))

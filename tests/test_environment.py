@@ -1,3 +1,4 @@
+# Зона 5 — тесты подготовки окружения для GUI, CLI и команды исследования.
 import subprocess
 from types import SimpleNamespace
 

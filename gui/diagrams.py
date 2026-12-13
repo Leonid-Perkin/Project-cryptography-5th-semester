@@ -1,4 +1,11 @@
 """Графические разборы настоящих трасс Магмы, CBC, обмена ключами и KDF."""
+# ============================================================
+# Общая часть GUI: визуальное представление фактических трасс.
+# Feistel — зона 1; CBC и PKCS#7 — зона 2;
+# RSA-KEM — зона 3; DH — зона 4; HKDF — связь зон 3/4 и 5.
+# Назначение модуля:
+#   - показывать шаги алгоритмов и обмена без повторного расчёта ядра.
+# ============================================================
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QComboBox, QFrame, QGridLayout, QSlider, QTabWidget, QVBoxLayout, QWidget
 
@@ -94,6 +101,7 @@ class Feistel(QWidget):
         self.steps.select(0)
 
     def load(self, block, key, reverse=False, *, round_number=1, operation=0):
+        # Зона 1 — схема строится по 32-раундовой трассе core.magma.
         self.events, self.result = lesson.rounds(block, key, reverse)
         self.reverse = reverse
         self.selected_nibble = None
@@ -133,6 +141,7 @@ class Feistel(QWidget):
 
     def _details(self, step, number, left, right, key, total, substituted, rotated, mixed,
                  new_l, new_r, nibble=None):
+        # Зона 1 — пояснения показывают реальные значения операций раунда.
         last = number == 32
         if step == 0:
             return (f"L = {left:08x}\nR = {right:08x}\nK = {key:08x}\n\n"
@@ -382,6 +391,7 @@ class CBC(QWidget):
         return max(2, min(4, int((width - 16) / max(1, self.cell_pitch))))
 
     def load(self, sample, *, reverse=False, step=0):
+        # Зона 2 — загрузка трассы CBC; шаги Магмы остаются отдельным экраном зоны 1.
         self.sample, self.reverse = sample, reverse
         self.events = sample.decrypted if reverse else sample.encrypted
         operations = ("Вход", "Магма Dₖ", "XOR и выход") if reverse else ("Вход", "XOR", "Магма Eₖ и выход")
@@ -414,6 +424,7 @@ class CBC(QWidget):
         self.render(step)
 
     def render(self, step=None):
+        # Зона 2 — схема цепочки, состояния блоков и XOR для выбранного направления.
         if self.sample is None or not self.events:
             return
         step = self.step if step is None else step
@@ -646,6 +657,7 @@ class CBC(QWidget):
         self.xor_detail.setVisible(self.xor_detail.isHidden())
 
     def open_magma(self):
+        # Связь зон 2 и 1: передать тот же вход блока в визуализатор Магмы.
         if self.sample is None or not self.events:
             return
         block, phase = divmod(self.step, 3)
@@ -669,6 +681,8 @@ DH_STAGES = ("Общие параметры", "Независимые показ
 
 
 def exchange_diagram(sample, step, *, animate=False, sent_only=False):
+    # Зоны 3/4 — показываются конкретные шаги RSA-KEM либо обмена DH.
+    # Связь зон 3/4 и 5: после общего секрета схема показывает полученный HKDF-ключ.
     widget = QWidget()
     layout = QVBoxLayout(widget)
     layout.setContentsMargins(0, 0, 0, 0)
@@ -765,6 +779,7 @@ def exchange_diagram(sample, step, *, animate=False, sent_only=False):
 
 
 def hkdf_diagram(sample, stage=2):
+    # Связь зон 3/4 и 5: наглядно разобрать путь от секрета обмена до ключа Магмы.
     widget = QWidget()
     layout = QVBoxLayout(widget)
     layout.setContentsMargins(0, 0, 0, 0)
@@ -798,6 +813,7 @@ def hkdf_diagram(sample, stage=2):
 
 
 def padding_diagram(data, *, remove=False, compact=False):
+    # Зона 2 — отображение PKCS#7, границ блоков и добавленных/снятых байтов.
     widget = QWidget()
     layout = QVBoxLayout(widget)
     layout.setContentsMargins(0, 0, 0, 0)

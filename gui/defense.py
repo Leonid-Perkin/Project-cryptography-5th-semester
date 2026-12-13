@@ -1,4 +1,8 @@
 """Пошаговое представление одного полного цикла для страниц и режима защиты."""
+# ============================================================
+# Общая часть проекта — режим защиты и единое управление показом.
+# Cycle связывает зоны 1–5 только для объяснения уже рассчитанных данных.
+# ============================================================
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QAbstractSpinBox, QComboBox, QLineEdit, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
@@ -119,6 +123,7 @@ class Cycle(QWidget):
         self.internal_changed.emit()
 
     def render(self, position):
+        # Связь зон 1–5: выбрать визуализацию текущего этапа общего учебного цикла.
         if self.sample is None:
             return
         sample = self.sample
@@ -188,6 +193,7 @@ class Cycle(QWidget):
 
 
 class Defense(QWidget):
+    # Общая часть проекта: переходы, таймер, глубина показа и возврат между экранами.
     def __init__(self, window):
         super().__init__()
         self.window = window

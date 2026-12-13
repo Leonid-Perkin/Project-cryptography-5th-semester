@@ -1,4 +1,9 @@
 """Контролируемые одиночные ошибки только в синтетических данных исследования."""
+# ============================================================
+# Зона ответственности № 2 — модель ошибок в режиме CBC.
+# Связь зон 2 и 5: для опытов используется интеграционный API шифрования CBC,
+# данные и сводки воспроизводимо записываются средствами Python.
+# ============================================================
 import csv
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,6 +54,7 @@ def sample(seed: int, number: int = 1) -> bytes:
 
 
 def study(message: bytes, scenario: str, bit: int, number: int = 1) -> Trial:
+    # Зона 2 — изменить один входной бит и проверить ожидаемое распространение ошибки.
     if len(message) < 32 or len(message) % 8 or not 0 <= bit < 64 or scenario not in SCENARIOS:
         raise ValueError("Нужны минимум четыре полных блока и номер бита 0…63")
     cipher = encrypt_cbc(message, TEST_KEY, TEST_IV)
@@ -84,6 +90,7 @@ def study(message: bytes, scenario: str, bit: int, number: int = 1) -> Trial:
 
 
 def series(seed: int = 20261209, count: int = 30) -> list[Trial]:
+    # Зона 2 — собрать фиксированную серию сценариев на синтетических сообщениях.
     if count < 30:
         raise ValueError("Для серии требуется не менее 30 сообщений")
     generator = Random(seed)

@@ -1,4 +1,10 @@
 """Учебные снимки данных, из которых строятся все демонстрации интерфейса."""
+# ============================================================
+# Общая часть учебного GUI и интеграционных данных.
+# Назначение модуля:
+#   - создать согласованный сеанс для RSA-KEM, DH, HKDF, CBC и Магмы;
+#   - сверить отображаемые шаги с результатами криптографического ядра.
+# ============================================================
 import hmac
 import math
 import secrets
@@ -85,6 +91,9 @@ class Session:
 
 def build(method: str, message: str = MESSAGE, *, salt: bytes | None = None, iv: bytes | None = None,
           receiver: dict | None = None, randomize_secret: bool = False) -> Lesson:
+    # Зона 5 — собрать полный учебный цикл и записать/прочитать контейнер.
+    # Связь зон 3/4 и 5: выбранный обмен даёт секрет для KDF.
+    # Связь зон 5, 2 и 1: полученный ключ используется в CBC и трассе Магмы.
     if method not in container.METHODS:
         raise ValueError("Неизвестный механизм учебного сеанса")
     data = message.encode("utf-8") if isinstance(message, str) else bytes(message)
@@ -116,6 +125,7 @@ def build(method: str, message: str = MESSAGE, *, salt: bytes | None = None, iv:
 
 def build_session(message: str = MESSAGE, active: str = "rsa-kem") -> Session:
     """Один набор исходных данных для RSA-KEM, DH, HKDF, CBC и защиты."""
+    # Зона 5 — общие сообщение, соль и IV для согласованных страниц приложения.
     if active not in container.METHODS:
         raise ValueError("Неизвестный механизм учебного сеанса")
     data = message.encode("utf-8") if isinstance(message, str) else bytes(message)
@@ -126,6 +136,7 @@ def build_session(message: str = MESSAGE, active: str = "rsa-kem") -> Session:
 
 def random_example_receiver(method: str) -> dict:
     """Небольшие случайные параметры для наглядного, но фактического расчёта."""
+    # Связи зон 3/4 и 5: выбрать учебные параметры RSA или DH.
     if method == "rsa-kem":
         while True:
             p, q = secrets.SystemRandom().sample(SMALL_PRIMES, 2)
@@ -154,6 +165,7 @@ def random_lesson(method: str, message: str = MESSAGE) -> Lesson:
 
 
 def rounds(block: bytes, key: bytes, reverse=False) -> tuple[list, bytes]:
+    # Зона 1 — получить раундовую трассу из того же ядра Магмы.
     words = magma.expand_key(key)
     events = []
     result = magma.feistel(block, words[::-1] if reverse else words, trace=lambda *row: events.append(row))
@@ -162,6 +174,7 @@ def rounds(block: bytes, key: bytes, reverse=False) -> tuple[list, bytes]:
 
 def hkdf_view(sample: Lesson) -> tuple[bytes, bytes, bytes, bytes, bytes]:
     """Модель двух стадий для 32 байт; итог сверяется с модулем преподавателя."""
+    # Связь зон 3/4 и 5: представить секрет обмена и сверить KDF преподавателя.
     method = sample.loaded["method"]
     modulus = sample.loaded["exchange"]["n" if method == "rsa-kem" else "p"]
     secret = sample.example["secret_sender"]

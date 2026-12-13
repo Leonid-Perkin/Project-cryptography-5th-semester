@@ -88,6 +88,20 @@ DH (ЛР8) ──────┘                               ↑
 
 Идентификаторы ниже — версии исходных деревьев, которые были проверены перед переносом. Они не означают распределение командной работы.
 
+### Распределение зон ответственности
+
+Зоны обозначают направления индивидуальной защиты, а не единоличное авторство строк проекта.
+
+| Зона и ответственный | Основные файлы и функции | Проверки и связи |
+|---|---|---|
+| **1. Магма — Луценко Василий Романович** | `core/magma.py`: `g`, `expand_key`, `feistel`, `encrypt_block`, `decrypt_block`; `gui/diagrams.py`: `Feistel` | `tests/test_core.py::test_magma_vector_and_trace`; вызывается режимом CBC зоны 2 |
+| **2. CBC — Исмаилов Эльнур Фархадович** | `core/modes.py`: `pad`, `unpad`, `cbc_encrypt`, `cbc_decrypt`; `research/cbc_errors.py`: `study`, `series`; `gui/diagrams.py`: `CBC`, `padding_diagram` | `test_pkcs7_validates_last_block`, `test_cbc_fault_effects`; вызывает блочный шифр зоны 1, данные серии обрабатывает интеграция зоны 5 |
+| **3. RSA-KEM — Арцыбасова Надежда Олеговна** | `core/rsa.py`: `rsa_keypair`, `rsa_encrypt`, `rsa_decrypt`; `core/rsa_kem.py`: `new_primes`, `encapsulate`, `decapsulate` | `test_demo`, `test_reject_exchange`, `tests/test_gui.py::test_real_lesson_values`; для обратного элемента и арифметики использует зону 5, секрет передаёт в интеграционный KDF |
+| **4. Диффи — Хеллман — Перкин Леонид Сергеевич** | `core/parameters.py`: `validate_modulus`, `validate_group`; `core/dh.py`: `dh_public`, `dh_shared`; `core/pipeline.py`: `_check_group`, `_new_dh_private` | `test_independent_new_dh_receiver`, `test_reject_exchange`, `test_real_lesson_values`; параметры проверяются и степени вычисляются общими функциями зоны 5 |
+| **5. Арифметика и интеграция — Карпов Кирилл Евгеньевич** | `core/primitives.py`: `extended_gcd`, `mod_inverse`, `mod_pow`, `miller_rabin`; `core/container.py`: `validate`, `read_json`, `write_json`; `core/pipeline.py`: `encrypt`, `decrypt`, `encrypt_file`, `decrypt_file`; `cli.py`: `main` | `test_common_arithmetic`, `test_second_process`, `test_file_outputs_not_overwritten`; связывает RSA-KEM/DH, преподавательский KDF, CBC, Магму, CLI и GUI |
+
+Точки соединения зон находятся в `core/pipeline.py`: `encrypt_cbc`/`decrypt_cbc` связывают интеграцию, CBC и Магму; `encrypt`/`decrypt` передают секрет RSA-KEM или DH в `derive_key`; учебное GUI ссылается на тот же расчёт через `gui/lesson.py`. KDF предоставлен преподавателем и не изменён. Подробная карта функций и навигации для защиты хранится вне репозитория в `agent-workspace/defense/ZONES_MAP.md`.
+
 | Зона | Источник | Интеграция |
 |---|---|---|
 | 1. Блочный шифр | [ЛР3](https://gitverse.ru/univ-vuz-pmi/mskzi-s1-lab3-leonidperkin-KxXyi), `0b54ab6ab5a0662a4baada03fdcb451d3bdc684b` | `magma.py`: необязательная трассировка того же расчёта |

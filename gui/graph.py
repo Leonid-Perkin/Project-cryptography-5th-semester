@@ -1,4 +1,9 @@
 """Общие графические элементы схем CryptoLab на QGraphicsScene."""
+# ============================================================
+# Общая часть GUI — графические узлы и масштабирование схем.
+# Компоненты используются визуализаторами зон 1–4;
+# модуль отвечает за представление, а не криптографические вычисления.
+# ============================================================
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QFontDatabase, QFontMetricsF, QPainter, QPainterPath, QPalette, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import QApplication, QFrame, QGraphicsItem, QGraphicsScene, QGraphicsView
