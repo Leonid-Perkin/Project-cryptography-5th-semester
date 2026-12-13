@@ -38,37 +38,44 @@ class Bars(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         accent = self.palette().color(QPalette.ColorRole.Highlight)
         text = self.palette().color(QPalette.ColorRole.Text)
-        width = self.width() - 34
-        height = self.height() - 44
+        metrics = painter.fontMetrics()
+        line = metrics.lineSpacing()
+        left = max(metrics.horizontalAdvance("бит"), metrics.horizontalAdvance("64")) + 12
+        top = 2 * line
+        bottom = self.height() - 2 * line - 4
+        width = self.width() - left - 6
+        height = bottom - top
         painter.setPen(text)
-        painter.drawText(4, 14, "бит")
+        painter.drawText(4, metrics.ascent(), "бит")
         for value in (0, 32, 64):
-            y = 20 + height * (1 - value / 64)
+            y = top + height * (1 - value / 64)
             if value != 64:
                 guide = self.palette().color(QPalette.ColorRole.Mid)
                 guide.setAlpha(125)
                 painter.setPen(QPen(guide, 1, Qt.PenStyle.DashLine if value == 32 else Qt.PenStyle.SolidLine))
-                painter.drawLine(31, int(y), self.width() - 3, int(y))
+                painter.drawLine(left, int(y), self.width() - 3, int(y))
             painter.setPen(text)
-            painter.drawText(2, int(y) + 4, str(value))
+            painter.drawText(2, int(y) + metrics.ascent() // 3, str(value))
         column = width / len(self.names)
         for i, (name, (mean, low, high)) in enumerate(zip(self.names, self.data)):
-            x = 33 + (i + 0.5) * column
-            y = 20 + height * (1 - mean / 64)
+            x = left + (i + 0.5) * column
+            y = top + height * (1 - mean / 64)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(accent)
             painter.drawRoundedRect(QRectF(x - column * .26, y, column * .52,
                                            height * mean / 64), 3, 3)
             painter.setPen(text)
             if high != low:
-                upper = 20 + height * (1 - high / 64)
-                lower = 20 + height * (1 - low / 64)
+                upper = top + height * (1 - high / 64)
+                lower = top + height * (1 - low / 64)
                 painter.drawLine(int(x), int(upper), int(x), int(lower))
                 painter.drawLine(int(x)-4, int(upper), int(x)+4, int(upper))
                 painter.drawLine(int(x)-4, int(lower), int(x)+4, int(lower))
             number = f"{mean:g}" if mean == int(mean) else f"{mean:.1f}"
-            painter.drawText(QRectF(x-column/2, max(0, y-18), column, 17), Qt.AlignmentFlag.AlignCenter, number)
-            painter.drawText(QRectF(x-column/2, self.height()-22, column, 20), Qt.AlignmentFlag.AlignCenter, name)
+            painter.drawText(QRectF(x-column/2, y-line, column, line), Qt.AlignmentFlag.AlignCenter, number)
+            painter.drawText(QRectF(x-column/2, bottom + 3, column, 2 * line),
+                             Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap,
+                             name)
 
 
 class Experiment(QWidget):

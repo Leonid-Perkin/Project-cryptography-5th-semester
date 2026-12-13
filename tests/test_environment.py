@@ -51,3 +51,15 @@ def test_environment_must_be_outside_repository(monkeypatch, tmp_path):
     monkeypatch.setenv("CRYPTOLAB_VENV", str(tmp_path / "env"))
     with pytest.raises(ValueError, match="вне репозитория"):
         environment.environment_path()
+
+
+def test_research_launch_accepts_matplotlib_without_qt(monkeypatch):
+    checked = []
+
+    def find(name):
+        checked.append(name)
+        return object() if name == "matplotlib" else None
+
+    monkeypatch.setattr(environment, "find_spec", find)
+    assert environment.launch_python("research") is None
+    assert checked == ["matplotlib"]

@@ -1,8 +1,8 @@
 """Переиспользуемые карточки, поток данных и панель шагов."""
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QFontDatabase, QPainter, QPalette, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar,
+    QApplication, QBoxLayout, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar,
     QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -61,6 +61,38 @@ def card(title, caption="", *, active=False, tone="", mono=False, detail=""):
 
 def hex_line(data: bytes, chunk=8):
     return " ".join(data[i:i + chunk].hex(" ") for i in range(0, len(data), chunk)) or "∅"
+
+
+def hex_lines(data: bytes, chunk=8):
+    return "\n".join(data[i:i + chunk].hex(" ") for i in range(0, len(data), chunk)) or "∅"
+
+
+class ByteBlockWidget(QWidget):
+    """Восемь равных позиций. Подчёркивание и цвет отмечают дополнение."""
+
+    def __init__(self, number, data, padding_count):
+        super().__init__(objectName="byte-block")
+        self.data = data
+        self.padding_positions = tuple(range(len(data) - padding_count, len(data)))
+        layout = QGridLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(label(f"Блок P{number}", "eyebrow"), 0, 0, 1, 8)
+        self.cells = []
+        for index, value in enumerate(data):
+            padding = index in self.padding_positions
+            position = label(str(index + 1), "muted")
+            position.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(position, 1, index)
+            cell = label(f"{value:02X}", "byte-cell", mono=True, role="secret" if padding else "")
+            cell.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            kind = "дополнение PKCS#7" if padding else "исходные данные"
+            cell.setProperty("padding", padding)
+            cell.setAccessibleName(f"Байт {index + 1}: {cell.text()}, {kind}")
+            cell.setToolTip(cell.accessibleName())
+            layout.addWidget(cell, 2, index)
+            layout.setColumnStretch(index, 1)
+            self.cells.append(cell)
 
 
 def text_box(text=""):
@@ -125,16 +157,38 @@ class Arrow(QWidget):
             painter.drawEllipse(start + (end - start) * self.progress, 4, 4)
 
 
-def flow(layout, *nodes):
-    line = QHBoxLayout()
-    line.setSpacing(4)
-    for index, node in enumerate(nodes):
-        if index:
-            arrow = Arrow()
-            arrow.setFixedSize(20, 19)
-            line.addWidget(arrow, alignment=Qt.AlignmentFlag.AlignVCenter)
-        line.addWidget(node, 1)
-    layout.addLayout(line)
+class Flow(QWidget):
+    def __init__(self, nodes, linked):
+        super().__init__(objectName="adaptive-flow")
+        self.nodes = nodes
+        self.arrows = []
+        self.line = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
+        self.line.setContentsMargins(0, 0, 0, 0)
+        self.line.setSpacing(6)
+        for index, node in enumerate(nodes):
+            if index and linked:
+                arrow = Arrow(direction="down")
+                self.arrows.append(arrow)
+                self.line.addWidget(arrow, alignment=Qt.AlignmentFlag.AlignCenter)
+            self.line.addWidget(node, 1)
+        self.vertical = True
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        width = sum(max(node.minimumSizeHint().width(), self.fontMetrics().averageCharWidth() * 22)
+                    for node in self.nodes) + 52 * len(self.arrows)
+        vertical = event.size().width() < width
+        if self.vertical != vertical:
+            self.vertical = vertical
+            self.line.setDirection(QBoxLayout.Direction.TopToBottom if vertical else QBoxLayout.Direction.LeftToRight)
+            for arrow in self.arrows:
+                arrow.direction = "down" if vertical else "right"
+                arrow.setFixedSize(22, 21)
+                arrow.update()
+
+
+def flow(layout, *nodes, linked=True):
+    layout.addWidget(Flow(nodes, linked))
 
 
 class Steps(QWidget):
@@ -245,11 +299,16 @@ class BitGrid(QWidget):
         self.selected = selected
         self.frequencies = frequencies
         self.editable = editable
-        self.setMinimumHeight(116)
         self.setToolTip("Строки: байты 0–7. Столбцы: биты от старшего к младшему.")
 
+    def minimumSizeHint(self):
+        metrics = self.fontMetrics()
+        return QSize(9 * metrics.horizontalAdvance("0") + 16, 9 * (metrics.height() + 2))
+
     def area(self):
-        return QRectF(25, 16, self.width() - 27, self.height() - 18)
+        metrics = self.fontMetrics()
+        left, top = metrics.horizontalAdvance("0") + 10, metrics.height() + 2
+        return QRectF(left, top, self.width() - left - 2, self.height() - top - 2)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -258,14 +317,12 @@ class BitGrid(QWidget):
         cw, ch = bounds.width() / 8, bounds.height() / 8
         accent = self.palette().color(QPalette.ColorRole.Highlight)
         text = self.palette().color(QPalette.ColorRole.Text)
-        font = painter.font()
-        font.setPixelSize(max(8, min(13, int(ch) - 1)))
-        painter.setFont(font)
+        metrics = painter.fontMetrics()
         for offset in range(8):
             painter.setPen(text)
-            painter.drawText(QRectF(0, bounds.y() + offset * ch, 23, ch), Qt.AlignmentFlag.AlignCenter,
+            painter.drawText(QRectF(0, bounds.y() + offset * ch, bounds.left() - 2, ch), Qt.AlignmentFlag.AlignCenter,
                              f"{offset}")
-            painter.drawText(QRectF(bounds.x() + offset * cw, 0, cw, 15), Qt.AlignmentFlag.AlignCenter,
+            painter.drawText(QRectF(bounds.x() + offset * cw, 0, cw, bounds.top()), Qt.AlignmentFlag.AlignCenter,
                              f"{offset}")
         for index, value in enumerate(self.cells):
             y, x = divmod(index, 8)
@@ -277,10 +334,9 @@ class BitGrid(QWidget):
             painter.drawRoundedRect(rect, 3, 3)
             painter.setPen(text)
             mark = str(value) if self.editable else ("×" if value else "·")
-            if self.frequencies and cw >= 22:
-                mark = f"{value:.0%}"
-            if self.frequencies and cw < 22:
-                mark = ""
+            if self.frequencies:
+                frequency = f"{value:.0%}"
+                mark = frequency if metrics.horizontalAdvance(frequency) <= rect.width() else ("×" if value else "·")
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, mark)
 
     def mousePressEvent(self, event):

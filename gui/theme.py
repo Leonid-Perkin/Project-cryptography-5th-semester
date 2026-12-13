@@ -61,6 +61,10 @@ def apply(window, colors, size):
         QLabel[role="ok"] {{ color: {c['ok']}; }}
         QLabel[role="warn"] {{ color: {c['warn']}; }}
         QLabel[role="error"] {{ color: {c['error']}; }}
+        QLabel#byte-cell {{ background: {c['card']}; border: 1px solid {c['border']};
+                            border-radius: 4px; padding: 3px; }}
+        QLabel#byte-cell[padding="true"] {{ color: {c['secret']}; border-bottom: 3px solid {c['secret']}; }}
+        QLabel#presentation-formula {{ color: {c['accent']}; font-size: {size + 1}pt; font-weight: 650; }}
         QCheckBox {{ color: {c['text']}; }}
         QFrame#card, QFrame#node {{ background: {c['card']}; border: 1px solid {c['border']}; border-radius: 12px; }}
         QFrame#node[active="true"] {{ border: 2px solid {c['accent']}; }}

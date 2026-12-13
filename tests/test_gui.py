@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QLineEdit, QPus
 from gui import checks, lesson
 from gui.diagrams import CBC, padding_diagram
 from gui.graph import NodeItem
+from gui.widgets import ByteBlockWidget
 from gui.experiments import BitGrid, Experiment, frequencies
 from gui.main_window import MainWindow
 from research.cbc_errors import series
@@ -64,12 +65,12 @@ def test_gui_file_workflow_and_tutorial(app, tmp_path: Path, monkeypatch):
     diagram = window.routes["cbc"].findChild(CBC)
     sample = window.session_for(method="dh").lesson("dh")
     diagram.load(sample)
-    c1 = next(item for item in diagram.view.scene().items() if isinstance(item, NodeItem) and item.title == "C1")
+    c1 = next(item for item in diagram.view.scene().items() if isinstance(item, NodeItem) and item.title == "Выход C1")
     assert c1.value == "ожидает шага"
     diagram.open_chain_block(0)
     assert "пока не получен" in diagram.xor_detail.toPlainText()
     diagram.steps.select(2)
-    c1 = next(item for item in diagram.view.scene().items() if isinstance(item, NodeItem) and item.title == "C1")
+    c1 = next(item for item in diagram.view.scene().items() if isinstance(item, NodeItem) and item.title == "Выход C1")
     assert c1.value == sample.cipher_blocks[0].hex()
     assert "C1 =" in diagram.summary.toPlainText()
     diagram.open_operation("input")
@@ -92,14 +93,12 @@ def test_gui_file_workflow_and_tutorial(app, tmp_path: Path, monkeypatch):
     assert len(csv_path.read_text(encoding="utf-8").splitlines()) == 511
     _activate(window, "checks", "Запустить проверки", "8/8")
     window.show_defense(0)
-    assert window.defense.cycle.steps.choice.count() == 12
-    window.defense.cycle.steps.select(6)
+    assert window.defense.cycle.steps.choice.count() == 8
+    window.defense.cycle.steps.select(5)
     stage = window.defense.cycle.indices[window.defense.cycle.steps.index]
-    compact_count = window.defense.cycle.visual.count()
     window.defense.depth.setCurrentIndex(1)
     assert window.defense.cycle.indices[window.defense.cycle.steps.index] == stage
-    detailed_count = window.defense.cycle.visual.count()
-    assert detailed_count > compact_count
+    assert window.defense.cycle.steps.choice.count() == 12
     window.defense.depth.setCurrentIndex(0)
     assert window.defense.cycle.indices[window.defense.cycle.steps.index] == stage
     window.show_defense(1)
@@ -165,18 +164,26 @@ def test_frequency_comes_from_measured_masks():
     assert not any(frequencies(cases, 1))
 
 
-def test_padding_diagram_shows_both_blocks_and_full_padding(app):
-    eleven = padding_diagram(b"A" * 11)
-    titles = [item.text() for item in eleven.findChildren(QLabel)]
-    assert "Блок P1 · данные" in titles
-    assert "Блок P2 · дополнение" in titles
-    assert titles.count("Данные") == 11
-    assert titles.count("PKCS#7") == 5
+@pytest.mark.parametrize("data", [b"", b"A", b"A" * 7, b"A" * 8, b"A" * 9, b"A" * 11,
+                                  "Учебное сообщение".encode() * 5])
+def test_padding_diagram_shows_complete_blocks(app, data):
+    from core.modes import pad
 
-    empty = padding_diagram(b"")
-    assert [item.text() for item in empty.findChildren(QLabel)].count("PKCS#7") == 8
-    aligned = padding_diagram(b"12345678")
-    assert [item.text() for item in aligned.findChildren(QLabel)].count("PKCS#7") == 8
+    padded = pad(data, 8)
+    for remove in (False, True):
+        diagram = padding_diagram(padded if remove else data, remove=remove)
+        diagram.resize(750, 540)
+        diagram.show()
+        app.processEvents()
+        blocks = diagram.findChildren(ByteBlockWidget)
+        if len(padded) <= 24:
+            assert b"".join(block.data for block in blocks) == padded
+        last = blocks[-1]
+        assert last.data == padded[-8:]
+        assert last.padding_positions == tuple(range(8 - padded[-1], 8))
+        assert bytes(int(cell.text(), 16) for cell in last.cells) == padded[-8:]
+        assert all(cell.isVisible() and last.rect().contains(cell.geometry()) for cell in last.cells)
+        diagram.close()
 
 
 def test_shared_session_cbc_navigation_and_defense_depth(app, tmp_path: Path):
@@ -209,4 +216,109 @@ def test_shared_session_cbc_navigation_and_defense_depth(app, tmp_path: Path):
     assert window.defense.cycle.indices[window.defense.cycle.steps.index] == stage
     window.defense.depth.setCurrentIndex(0)
     assert window.defense.cycle.indices[window.defense.cycle.steps.index] == stage
+    window.close()
+
+
+def test_defense_geometry_and_trace_navigation(app, tmp_path):
+    from gui.graph import DiagramView
+
+    window = MainWindow(QSettings(str(tmp_path / "geometry.ini"), QSettings.Format.IniFormat))
+    window.resize(1920, 1080)
+    window.show()
+    window.show_defense(0)
+    QTest.qWait(20)
+    defense = window.defense
+    assert defense.width() >= defense.parentWidget().width() * .9
+    initial_width = defense.width()
+    window.resize(1024, 768)
+    QTest.qWait(20)
+    assert defense.width() < initial_width
+    assert defense.width() >= defense.parentWidget().width() * .9
+
+    session = window.session_for("Общее сообщение", "rsa-kem")
+    assert window.session_for() is session
+    window.show_defense(0)
+    cycle = defense.cycle
+    cycle.steps.select(cycle.indices.index(4))
+    cbc = cycle.algorithm
+    assert cbc.steps.isHidden()
+    assert sum(button.isVisible() and button.text() == "Далее" for button in defense.findChildren(QPushButton)) == 1
+    defense.next.click()
+    assert cycle.algorithm is cbc and cbc.step == 1
+    defense.next.click()
+    assert cbc.step == 2 and cbc.sample is session.lesson()
+    defense.play()
+    cbc.open_magma()
+    assert not defense.timer.isActive()
+    assert window.magma_inputs[0].text() == cbc.events[0][2].hex()
+    window.return_to_cbc()
+    assert window.pages.currentWidget() is window.routes["defense"]
+    assert cycle.algorithm is cbc and cbc.step == 2
+    defense.next.click()
+    assert cycle.internal_step == 3
+    defense.back.click()
+    assert cycle.algorithm.step == 2
+    window.toggle_full_screen()
+    QTest.qWait(20)
+    assert window.sidebar.isHidden() and cycle.internal_step == 2
+    window.exit_full_screen()
+    QTest.qWait(20)
+    assert window.size().toTuple() == (1024, 768)
+    window.open("cbc")
+    window.cbc_inputs[1].setCurrentIndex(1)
+    assert window.cbc_diagram.sample is window.session_for().lesson("dh")
+    assert window.session_for().data == session.data
+
+    view = window.routes["cbc"].findChild(DiagramView)
+    QTest.qWait(20)
+    assert view.transform().m11() >= .88
+    assert view.sceneRect().contains(view.scene().itemsBoundingRect())
+    view.zoom(1.25)
+    window.cbc_diagram.steps.select(2)
+    assert view.transform().m11() == 1.25
+    node = next(item for item in view.scene().items() if isinstance(item, NodeItem) and item.step == 0)
+    height = node.rect.height()
+    window.scale_ui(18)
+    node = next(item for item in view.scene().items() if isinstance(item, NodeItem) and item.step == 0)
+    assert node.rect.height() > height
+    assert node.rect.height() >= sum(metric.lineSpacing() for metric in node.metrics)
+    assert node.rect.width() >= max(metric.horizontalAdvance(line) for metric, line in zip(node.metrics, node.lines))
+    window.open_kdf(1)
+    app.processEvents()
+    assert window.routes["kdf"].horizontalScrollBar().maximum() == 0
+    settings_font = window.font_size
+    for _ in range(2):
+        window.toggle_full_screen()
+        window.exit_full_screen()
+    assert app.font().pointSize() == settings_font
+    window.close()
+
+
+@pytest.mark.parametrize("mechanism", [0, 1])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_defense_cbc_returns_to_same_block(app, tmp_path, mechanism, reverse):
+    window = MainWindow(QSettings(str(tmp_path / "return.ini"), QSettings.Format.IniFormat))
+    window.show()
+    window.show_defense(mechanism)
+    window.toggle_full_screen()
+    defense = window.defense
+    cycle = defense.cycle
+    position = cycle.indices.index(9 if reverse else 4)
+    cycle.steps.select(position)
+    cbc = cycle.algorithm
+    cbc.block_choice.setCurrentIndex(len(cbc.events) - 1)
+    defense.step(1)
+    if not reverse:
+        defense.step(1)
+    step = cbc.step
+    cbc.open_magma()
+    assert window.magma.reverse == reverse
+    assert window.isFullScreen()
+    window.return_to_cbc()
+    assert window.pages.currentWidget() is window.routes["defense"]
+    assert cycle.steps.index == position
+    assert cycle.algorithm is cbc and cbc.step == step
+    assert cbc.block_choice.currentIndex() == len(cbc.events) - 1
+    assert cbc.sample is defense.sample
+    window.exit_full_screen()
     window.close()

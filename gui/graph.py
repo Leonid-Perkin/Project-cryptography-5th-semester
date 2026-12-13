@@ -1,7 +1,7 @@
 """Общие графические элементы схем CryptoLab на QGraphicsScene."""
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QPainterPath, QPalette, QPen, QPolygonF
-from PySide6.QtWidgets import QFrame, QGraphicsItem, QGraphicsScene, QGraphicsView, QSizePolicy
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QFont, QFontDatabase, QFontMetricsF, QPainter, QPainterPath, QPalette, QPen, QPolygonF, QTransform
+from PySide6.QtWidgets import QApplication, QFrame, QGraphicsItem, QGraphicsScene, QGraphicsView
 
 SEMANTIC = {
     "dark": {"open": "#60A5FA", "secret": "#A78BFA", "calc": "#FBBF24",
@@ -18,37 +18,80 @@ def semantic(name):
 
 
 class DiagramView(QGraphicsView):
-    """Сцена всегда вписана в окно, без полос прокрутки и рекурсивного resize."""
+    """Вписывает содержимое, сохраняя читаемый масштаб и доступ к краям сцены."""
 
-    def __init__(self, scene, parent=None):
+    available_width_changed = Signal(int)
+
+    def __init__(self, scene, parent=None, *, preferred_height=290):
         super().__init__(scene, parent)
         self.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
         self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setBackgroundBrush(Qt.BrushStyle.NoBrush)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.setMinimumHeight(300)
-        self._fitting = False
+        self.manual_scale = None
+        self.preferred_height = preferred_height
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+        for title, action in (
+            ("Вписать схему", lambda: self.zoom(None)),
+            ("Масштаб 100%", lambda: self.zoom(1.0)),
+            ("Увеличить", lambda: self.zoom(self.transform().m11() * 1.25)),
+            ("Уменьшить", lambda: self.zoom(self.transform().m11() / 1.25)),
+        ):
+            item = QAction(title, self)
+            item.triggered.connect(action)
+            self.addAction(item)
+        self.refit = QTimer(self, singleShot=True, interval=0)
+        self.refit.timeout.connect(self.fit)
+
+    def minimumSizeHint(self):
+        return QSize(240, 150)
+
+    def sizeHint(self):
+        return QSize(740, self.preferred_height)
+
+    def zoom(self, scale):
+        self.manual_scale = None if scale is None else max(.8, min(3.0, scale))
+        self.fit()
+
+    def display(self, scene):
+        bounds = scene.itemsBoundingRect().adjusted(-6, -6, 6, 6)
+        scene.setSceneRect(bounds)
+        self.setScene(scene)
+        self.setSceneRect(bounds)
+        self.fit()
 
     def fit(self):
-        if self._fitting or self.scene() is None:
+        bounds = self.sceneRect()
+        if bounds.isEmpty():
             return
-        self._fitting = True
-        try:
-            self.fitInView(self.scene().sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
-        finally:
-            self._fitting = False
+        area = self.maximumViewportSize()
+        fitted = min(area.width() / bounds.width(), area.height() / bounds.height())
+        scale = self.manual_scale or max(.88, min(fitted, 1.8))
+        if abs(scale - self.transform().m11()) > .001:
+            self.setTransform(QTransform.fromScale(scale, scale))
+            if self.manual_scale is None and fitted < scale:
+                self.horizontalScrollBar().setValue(self.horizontalScrollBar().minimum())
+                self.verticalScrollBar().setValue(self.verticalScrollBar().minimum())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.fit()
+        self.refit.start()
+        if event.size().width() != event.oldSize().width():
+            self.available_width_changed.emit(self.width())
 
     def showEvent(self, event):
         super().showEvent(event)
-        self.fit()
+        self.refit.start()
+
+
+def graph_fonts():
+    title = QFont(QApplication.font())
+    title.setBold(True)
+    formula = QFont(QApplication.font())
+    value = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+    value.setPointSizeF(formula.pointSizeF())
+    return title, formula, value
 
 
 class NodeItem(QGraphicsItem):
@@ -63,9 +106,18 @@ class NodeItem(QGraphicsItem):
         self.compact = compact
         self.active = False
         self.done = False
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.fonts = graph_fonts()
+        self.metrics = [QFontMetricsF(font) for font in self.fonts]
+        self.lines = (title, "" if compact else formula, value or "—")
+        # Резерв под значение сохраняет размеры при переходе между шагами.
+        widths = [metric.horizontalAdvance(line) for metric, line in zip(self.metrics, self.lines)]
+        height = sum(metric.lineSpacing() for metric, line in zip(self.metrics, self.lines) if line)
+        self.rect.setWidth(max(self.rect.width(), max(widths) + 22))
+        self.rect.setHeight(max(self.rect.height(), height + 12))
+        self.setZValue(1)
+        if callback:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(detail or formula or title)
-        self.setAcceptHoverEvents(True)
 
     def boundingRect(self):
         return self.rect.adjusted(-2, -2, 2, 2)
@@ -93,33 +145,15 @@ class NodeItem(QGraphicsItem):
 
         text = palette.color(QPalette.ColorRole.WindowText)
         muted = palette.color(QPalette.ColorRole.Mid)
-        inner = self.rect.adjusted(8, 5, -8, -5)
-        title_font = QFont(painter.font())
-        title_font.setPointSizeF(max(7.5, title_font.pointSizeF() * (0.88 if self.compact else 0.96)))
-        title_font.setBold(True)
-        painter.setFont(title_font)
-        painter.setPen(border if (self.active or self.done) else muted)
-        painter.drawText(QRectF(inner.left(), inner.top(), inner.width(), 16),
-                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.title)
-
-        value_top = inner.top() + (17 if not self.compact else 14)
-        if self.formula and not self.compact:
-            formula_font = QFont(painter.font())
-            formula_font.setPointSizeF(max(6.8, formula_font.pointSizeF() * 0.72))
-            painter.setFont(formula_font)
-            painter.setPen(muted)
-            painter.drawText(QRectF(inner.left(), value_top, inner.width(), 13),
-                             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.formula)
-            value_top += 14
-
-        value_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
-        value_font.setPointSizeF(max(7.2, painter.font().pointSizeF() * 0.86))
-        value_font.setBold(self.active)
-        painter.setFont(value_font)
-        painter.setPen(text)
-        shown = self.value or ("ожидает" if not self.done else "—")
-        painter.drawText(QRectF(inner.left(), value_top, inner.width(), inner.bottom() - value_top),
-                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, shown)
+        shown = self.value or "—"
+        y = self.rect.top() + 6
+        colors = (semantic(self.tone) if self.active or self.done else muted, muted, text)
+        for line, font, metric, color in zip((*self.lines[:2], shown), self.fonts, self.metrics, colors):
+            if line:
+                painter.setFont(font)
+                painter.setPen(color)
+                painter.drawText(QPointF(self.rect.left() + 11, y + metric.ascent()), line)
+                y += metric.lineSpacing()
 
     def mousePressEvent(self, event):
         if self.callback:
@@ -145,7 +179,15 @@ class EdgeItem(QGraphicsItem):
         for point in self.points[1:]:
             path.lineTo(point)
         self.path = path
-        self._bounds = path.boundingRect().adjusted(-24, -18, 24, 18)
+        self._bounds = path.boundingRect().adjusted(-8, -8, 8, 8)
+        self.font = graph_fonts()[1]
+        if label:
+            metrics = QFontMetricsF(self.font)
+            midpoint = path.pointAtPercent(.5)
+            width = metrics.horizontalAdvance(label) + 8
+            height = metrics.height() + 4
+            self.label_rect = QRectF(midpoint.x() - width / 2, midpoint.y() - height / 2, width, height)
+            self._bounds = self._bounds.united(self.label_rect)
 
     def boundingRect(self):
         return self._bounds
@@ -181,13 +223,8 @@ class EdgeItem(QGraphicsItem):
             painter.setBrush(color)
             painter.drawPolygon(QPolygonF([tip, *wings]))
         if self.label:
-            midpoint = self.points[len(self.points) // 2]
-            font = QFont(painter.font())
-            font.setPointSizeF(max(6.8, font.pointSizeF() * 0.72))
-            painter.setFont(font)
-            metrics = painter.fontMetrics()
-            width = metrics.horizontalAdvance(self.label) + 8
-            box = QRectF(midpoint.x() - width / 2, midpoint.y() - 9, width, 16)
+            painter.setFont(self.font)
+            box = self.label_rect
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(palette.color(QPalette.ColorRole.Base)))
             painter.drawRoundedRect(box, 3, 3)

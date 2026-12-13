@@ -1,13 +1,14 @@
 """Окно CryptoLab: маршруты, файловые операции и фоновое выполнение."""
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, QSettings, QSize, Qt, QThreadPool, Signal, Slot
+from PySide6.QtCore import QObject, QRunnable, QSettings, QSignalBlocker, QSize, Qt, QThreadPool, Signal, Slot
 from PySide6.QtGui import QFont, QFontDatabase, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
-    QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QSizePolicy, QSpinBox,
+    QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QSpinBox,
     QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -31,6 +32,18 @@ NAV = (
 
 class WorkerSignals(QObject):
     finished = Signal(str, object, str)
+
+
+@dataclass(frozen=True)
+class MagmaOrigin:
+    route: str
+    session: lesson.Session
+    sample: lesson.Lesson
+    step: int
+    reverse: bool
+    stage: int | None
+    detailed: bool
+    playing: bool
 
 
 class Worker(QRunnable):
@@ -79,25 +92,31 @@ class MainWindow(QMainWindow):
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(0)
         self.sidebar = QFrame(objectName="sidebar")
-        self.sidebar.setFixedWidth(224)
         side = QVBoxLayout(self.sidebar)
         side.setContentsMargins(16, 12, 12, 12)
         side.setSpacing(4)
-        side.addWidget(label("CryptoLab", "brand"))
-        side.addWidget(label("МАГМА CBC  /  № 02", "eyebrow"))
+        self.brand = label("CryptoLab", "brand")
+        self.tagline = label("МАГМА CBC  /  № 02", "eyebrow")
+        side.addWidget(self.brand)
+        side.addWidget(self.tagline)
         nav_shell = QWidget()
         nav_layout = QVBoxLayout(nav_shell)
         nav_layout.setContentsMargins(0, 4, 0, 0)
         nav_layout.setSpacing(1)
         self.navigation = QButtonGroup(self)
+        self.nav_groups = []
         for group, routes in NAV:
-            nav_layout.addWidget(label(group.upper(), "group"))
+            heading = label(group.upper(), "group")
+            self.nav_groups.append(heading)
+            nav_layout.addWidget(heading)
             for key, name, symbol in routes:
                 item = button(name, lambda checked=False, route=key: self.open(route))
                 item.setCheckable(True)
                 item.setObjectName("nav")
                 item.setProperty("defense", key == "defense")
                 item.setIconSize(QSize(18, 18))
+                item.setAccessibleName(name)
+                item.setToolTip(name)
                 self.navigation.addButton(item)
                 self.nav_buttons[key] = (item, symbol)
                 nav_layout.addWidget(item)
@@ -108,11 +127,16 @@ class MainWindow(QMainWindow):
         zoom.setValue(self.font_size)
         zoom.setSuffix(" pt")
         zoom.valueChanged.connect(self.scale_ui)
-        row(side, button("Тема", self.toggle_theme), zoom)
-        motion = QCheckBox("Анимации передачи")
-        motion.setChecked(self.animations)
-        motion.toggled.connect(self.set_animations)
-        side.addWidget(motion)
+        self.ui_zoom = zoom
+        self.theme_button = button("Тема", self.toggle_theme)
+        side.addWidget(self.theme_button)
+        side.addWidget(zoom)
+        self.motion = QCheckBox("Анимации передачи")
+        self.motion.setAccessibleName("Анимации передачи")
+        self.motion.setToolTip(self.motion.accessibleName())
+        self.motion.setChecked(self.animations)
+        self.motion.toggled.connect(self.set_animations)
+        side.addWidget(self.motion)
         shell.addWidget(self.sidebar)
         self.pages = QStackedWidget()
         shell.addWidget(self.pages, 1)
@@ -131,13 +155,7 @@ class MainWindow(QMainWindow):
         checks.addWidget(ChecksPanel(self))
         defense = self.page("defense", "Режим защиты", "Встроенные учебные примеры.", fixed=True)
         self.defense = Defense(self)
-        self.defense.setMaximumWidth(1900)
-        self.defense.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        centered = QHBoxLayout()
-        centered.addStretch(1)
-        centered.addWidget(self.defense, 1)
-        centered.addStretch(1)
-        defense.addLayout(centered, 1)
+        defense.addWidget(self.defense, 1)
         QShortcut(QKeySequence("F11"), self, activated=self.toggle_full_screen)
         QShortcut(QKeySequence("Escape"), self, activated=self.exit_full_screen)
         self.open("overview")
@@ -145,14 +163,19 @@ class MainWindow(QMainWindow):
 
     def session_for(self, message=None, method=None):
         """Один сеанс для всех страниц: одинаковые сообщение, соль, IV и трассы."""
-        data = lesson.MESSAGE if message is None else message
+        data = (self.session.data if self.session else lesson.MESSAGE) if message is None else message
         if isinstance(data, str):
             data = data.encode("utf-8")
         if self.session is None or self.session.data != data:
-            self.session = lesson.build_session(data)
-        return self.session.with_method(method) if method else self.session
+            active = method or (self.session.active if self.session else "rsa-kem")
+            self.session = lesson.build_session(data, active)
+        elif method and self.session.active != method:
+            self.session = self.session.with_method(method)
+        return self.session
 
     def open(self, key):
+        if key == "cbc" and self.cbc_diagram is not None:
+            self.sync_cbc()
         self.pages.setCurrentWidget(self.routes[key])
         self.nav_buttons[key][0].setChecked(True)
         if self.isFullScreen():
@@ -166,19 +189,24 @@ class MainWindow(QMainWindow):
         if self.isFullScreen():
             self.exit_full_screen()
         else:
-            screen = self.screen()
-            available_width = screen.availableGeometry().width() if screen else self.width()
-            self.defense.setMinimumWidth(max(0, min(1700, available_width - 48)))
-            self._apply_font(min(18, max(16, self.font_size + 4)))
+            self.window_before_fullscreen = self.geometry(), self.isMaximized()
+            self.defense.hint.hide()
             self.sidebar.hide()
             self.showFullScreen()
+            height = self.screen().geometry().height() if self.screen() else self.height()
+            self._apply_font(max(self.font_size, 16 if height >= 900 else 14))
 
     def exit_full_screen(self):
         if self.isFullScreen():
-            self.defense.setMinimumWidth(0)
+            geometry, maximized = self.window_before_fullscreen
             self.sidebar.show()
+            self.defense.hint.show()
             self.showNormal()
             self._apply_font(self.font_size)
+            if maximized:
+                self.showMaximized()
+            else:
+                self.setGeometry(geometry)
 
     def scale_ui(self, size):
         self.font_size = size
@@ -197,6 +225,27 @@ class MainWindow(QMainWindow):
             if widget.font().fixedPitch():
                 widget.setFont(mono)
         self.apply_theme(size)
+        self.layout_navigation()
+        for diagram in (*self.findChildren(CBC), *self.findChildren(Feistel)):
+            diagram.render()
+
+    def layout_navigation(self):
+        compact = self.width() < 1180 and self.font_size >= 14
+        self.brand.setText("CL" if compact else "CryptoLab")
+        self.tagline.setHidden(compact)
+        self.motion.setText("" if compact else self.motion.accessibleName())
+        for heading in self.nav_groups:
+            heading.setHidden(compact)
+        for item, _ in self.nav_buttons.values():
+            item.setText("" if compact else item.accessibleName())
+        widest = max(self.theme_button.sizeHint().width(), self.ui_zoom.sizeHint().width(),
+                     *(item.sizeHint().width() for item, _ in self.nav_buttons.values()))
+        self.sidebar.setFixedWidth(max(96 if compact else 224, widest + 44))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "motion"):
+            self.layout_navigation()
 
     def set_animations(self, checked):
         self.animations = checked
@@ -213,7 +262,7 @@ class MainWindow(QMainWindow):
 
     def apply_theme(self, size=None):
         colors = theme.DARK if self.dark else theme.LIGHT
-        theme.apply(self, colors, size or self.font_size)
+        theme.apply(self, colors, size or QApplication.font().pointSize())
         for item, symbol in self.nav_buttons.values():
             item.setIcon(theme.icon(symbol, colors["accent"]))
 
@@ -388,7 +437,8 @@ class MainWindow(QMainWindow):
         prepare()
 
     def magma_page(self):
-        layout = self.page("magma", "Сеть Фейстеля", "Используйте учебный ключ.", fixed=True)
+        layout = self.page("magma", "Сеть Фейстеля")
+        layout.setAlignment(Qt.AlignmentFlag(0))
         block, key = QLineEdit(lesson.VECTOR_BLOCK), QLineEdit(lesson.VECTOR_KEY)
         direction = QComboBox()
         direction.addItems(["Шифрование · K1 → K32", "Расшифрование · K32 → K1"])
@@ -402,13 +452,11 @@ class MainWindow(QMainWindow):
         self.magma_reference = None
         self.magma.progress.connect(self.magma_progress)
         self.magma_inputs = block, key, direction
-        self.magma_return = button("Вернуться в CBC", self.return_to_cbc)
+        self.magma_return = button("Вернуться к показу", self.return_to_cbc)
         self.magma_return.hide()
 
         def load():
-            self.magma_origin = None
             self.magma_reference = None
-            self.magma_return.hide()
             try:
                 data = container.hex_bytes(block.text(), "Блок", 8)
                 secret = container.hex_bytes(key.text(), "Ключ", 32)
@@ -429,8 +477,8 @@ class MainWindow(QMainWindow):
                 expected = bytes.fromhex(lesson.VECTOR_BLOCK if reverse else lesson.VECTOR_CIPHER)
                 self.magma_reference = (bytes.fromhex(block.text()), expected, reverse)
                 status.setText("Контрольный блок загружен. Пройдите шаги до конца раунда 32 для сравнения.")
-        row(layout, direction, button("Построить трассу", load, primary=True), button("Контрольный пример", check),
-            self.magma_return)
+        row(layout, direction, button("Построить трассу", load, primary=True), button("Контрольный пример", check))
+        row(layout, self.magma_return)
         layout.addWidget(status)
         layout.addWidget(self.magma, 1)
 
@@ -471,31 +519,75 @@ class MainWindow(QMainWindow):
                                    "Не совпало с контрольным вектором. ") + details)
 
     def inspect_round(self, block, key, reverse, origin=None):
+        source = next(name for name, page in self.routes.items() if page is self.pages.currentWidget())
+        defense = source == "defense"
+        if origin is not None:
+            self.magma_origin = MagmaOrigin(source, self.session_for(), *origin,
+                                            self.defense.cycle.steps.index if defense else None,
+                                            bool(self.defense.depth.currentIndex()) if defense else False,
+                                            self.defense.timer.isActive() if defense else self.cbc_diagram.steps.timer.isActive())
+        else:
+            self.magma_origin = None
+        if defense:
+            self.defense.pause()
+        self.magma_reference = None
         block_edit, key_edit, direction = self.magma_inputs
-        direction.setCurrentIndex(int(reverse))
+        with QSignalBlocker(direction):
+            direction.setCurrentIndex(int(reverse))
         block_edit.setText(block.hex())
         key_edit.setText(key.hex())
         self.magma.load(block, key, reverse)
         self.magma.show()
         self.magma_status.setText("Фактический вход блочного шифра из цепочки CBC.")
-        self.magma_origin = origin
         self.magma_return.setVisible(origin is not None)
         self.open("magma")
 
     def return_to_cbc(self):
-        if not self.magma_origin:
+        origin, self.magma_origin = self.magma_origin, None
+        if origin is None:
             return
-        sample, step, reverse = self.magma_origin
-        self.open("cbc")
-        if self.cbc_diagram is not None:
-            self.cbc_diagram.load(sample, reverse=reverse, step=step)
+        self.session = origin.session
+        self.open(origin.route)
+        # Исходный экран остаётся в стеке. Воспроизведение возобновляется только вручную.
+        if origin.route == "cbc":
+            if self.cbc_diagram.sample is not origin.sample or self.cbc_diagram.reverse != origin.reverse:
+                self.cbc_diagram.load(origin.sample, reverse=origin.reverse, step=origin.step)
+            else:
+                self.cbc_diagram.steps.select(origin.step)
+        elif origin.route == "defense":
+            defense = self.defense
+            cycle = defense.cycle
+            if cycle.sample is not origin.sample or cycle.detailed != origin.detailed:
+                with QSignalBlocker(defense.scenario), QSignalBlocker(defense.depth):
+                    defense.scenario.setCurrentIndex(container.METHODS.index(origin.sample.method))
+                    defense.depth.setCurrentIndex(int(origin.detailed))
+                defense.sample = origin.sample
+                defense.stack.setCurrentWidget(cycle)
+                defense.set_depth()
+            cycle.steps.select(origin.stage)
+            if cycle.algorithm.step != origin.step:
+                cycle.algorithm.steps.select(origin.step)
         self.magma_return.hide()
+
+    def sync_cbc(self):
+        session = self.session_for()
+        if self.cbc_diagram.sample is session.lesson():
+            return
+        message, method, direction = self.cbc_inputs
+        with QSignalBlocker(method):
+            method.setCurrentIndex(container.METHODS.index(session.active))
+        message.setText(session.data.decode("utf-8"))
+        self.cbc_diagram.load(session.lesson(), reverse=bool(direction.currentIndex()))
 
     def cbc_page(self):
         layout = self.page("cbc", "Цепочка CBC")
+        layout.setAlignment(Qt.AlignmentFlag(0))
         direction = QComboBox()
         direction.addItems(["Шифрование", "Расшифрование"])
         message = QLineEdit(lesson.MESSAGE)
+        method = QComboBox(objectName="cbc-method")
+        method.addItems(["RSA-KEM", "Диффи — Хеллман"])
+        self.cbc_inputs = message, method, direction
         layout.addWidget(message)
         status = label("", "eyebrow")
         diagram = CBC(self.inspect_round)
@@ -503,15 +595,16 @@ class MainWindow(QMainWindow):
 
         def render():
             try:
-                session = self.session_for(message.text(), "dh")
-                diagram.load(session.lesson("dh"), reverse=bool(direction.currentIndex()))
+                session = self.session_for(message.text(), container.METHODS[method.currentIndex()])
+                diagram.load(session.lesson(), reverse=bool(direction.currentIndex()))
                 status.setText("Цепочка готова. Используется общий учебный сеанс.")
             except ValueError as error:
                 status.setText(str(error))
-        row(layout, direction, button("Разобрать блоки", render, primary=True))
+        row(layout, method, direction, button("Разобрать блоки", render, primary=True))
         layout.addWidget(status)
-        layout.addWidget(diagram)
+        layout.addWidget(diagram, 1)
         direction.currentIndexChanged.connect(render)
+        method.currentIndexChanged.connect(render)
         render()
 
     def exchange_page(self, method):
@@ -526,7 +619,7 @@ class MainWindow(QMainWindow):
 
         def current():
             if mode.currentIndex() == 0:
-                return self.session_for(method=method).lesson(method)
+                return self.session_for().lesson(method)
             if method not in random_sample:
                 random_sample[method] = lesson.random_lesson(method)
             return random_sample[method]
@@ -540,8 +633,7 @@ class MainWindow(QMainWindow):
                 random_sample[method] = lesson.random_lesson(method)
             steps.rewind()
             render(0)
-        row(layout, button("Выполнить учебный обмен", restart, primary=True), mode,
-            label("Случайные параметры — отдельный учебный пример.", "muted"))
+        row(layout, button("Выполнить учебный обмен", restart, primary=True), mode)
         layout.addWidget(steps)
         layout.addLayout(canvas)
         steps.changed.connect(render)
@@ -555,6 +647,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(tabs)
         key = QWidget()
         form = QVBoxLayout(key)
+        form.setAlignment(Qt.AlignmentFlag.AlignTop)
         tabs.addTab(key, "HKDF-SHA-256")
         method = QComboBox()
         method.addItems(["RSA-KEM", "Диффи — Хеллман"])
@@ -566,8 +659,8 @@ class MainWindow(QMainWindow):
 
         def advance(index):
             delete_children(diagrams)
-            sample = self.session_for(method=container.METHODS[method.currentIndex()])
-            diagrams.addWidget(hkdf_diagram(sample.lesson(), index))
+            sample = self.session_for().lesson(container.METHODS[method.currentIndex()])
+            diagrams.addWidget(hkdf_diagram(sample, index))
         stages.changed.connect(advance)
         method.currentIndexChanged.connect(lambda: advance(stages.index))
         advance(0)
@@ -583,11 +676,11 @@ class MainWindow(QMainWindow):
         padding.addWidget(input_kind)
         presets = QHBoxLayout()
         presets.addWidget(label("Примеры длины:", "eyebrow"))
-        for size in (11, 0, 7, 8, 9):
+        for size in (0, 1, 7, 8, 9, 11):
             presets.addWidget(button(f"{size} байт", lambda checked=False, size=size: preset(size)))
-        presets.addWidget(button("Некорректное дополнение", lambda: invalid_padding()))
         presets.addStretch()
         padding.addLayout(presets)
+        row(padding, button("Некорректное дополнение", lambda: invalid_padding()))
         preview = QVBoxLayout()
         padding.addLayout(preview)
         padding.addStretch(1)

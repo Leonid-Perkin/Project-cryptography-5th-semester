@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "setup":
                 print(f"Окружение готово: {prepare(environment_path())}")
                 return 0
-            python = launch_python()
+            python = launch_python(args.command)
             if python is not None:
                 return subprocess.call([str(python), str(PROJECT / "main.py"), *argv])
         if args.command in (None, "gui"):

@@ -11,6 +11,7 @@ PROJECT = Path(__file__).resolve().parent
 REQUIREMENTS = PROJECT / "requirements.txt"
 MARKER = ".cryptolab-requirements"
 MODULES = ("PySide6", "matplotlib", "pytest")
+RESEARCH_REQUIREMENTS = PROJECT / "requirements-research.txt"
 
 
 def environment_path() -> Path:
@@ -26,27 +27,29 @@ def _python(path: Path) -> Path:
 
 
 def _requirements_hash() -> str:
-    return hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
+    return hashlib.sha256(REQUIREMENTS.read_bytes() + RESEARCH_REQUIREMENTS.read_bytes()).hexdigest()
 
 
-def _probe(python: Path) -> bool:
+def _probe(python: Path, modules=MODULES) -> bool:
     if not (python.parent.parent / "pyvenv.cfg").is_file() or not python.is_file():
         return False
     result = subprocess.run(
-        [str(python), "-I", "-c", f"import {', '.join(MODULES)}"],
+        [str(python), "-I", "-c", f"import {', '.join(modules)}"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
     )
     return result.returncode == 0
 
 
-def prepare(path: Path) -> Path:
+def prepare(path: Path, *, research=False) -> Path:
     """Возвращает Python готового окружения; незавершённую установку можно повторить."""
     path.parent.mkdir(parents=True, exist_ok=True)
     python, marker = _python(path), path / MARKER
-    fingerprint = _requirements_hash()
-    if marker.is_file() and marker.read_text(encoding="ascii") == fingerprint and _probe(python):
+    requirements = RESEARCH_REQUIREMENTS if research else REQUIREMENTS
+    fingerprint = hashlib.sha256(requirements.read_bytes()).hexdigest() if research else _requirements_hash()
+    ready = (lambda: _probe(python, ("matplotlib",))) if research else (lambda: _probe(python))
+    if marker.is_file() and marker.read_text(encoding="ascii") == fingerprint and ready():
         return python
-    if path.is_dir() and not marker.exists() and _probe(python):
+    if path.is_dir() and not marker.exists() and ready():
         return python
 
     lock = path.with_name(path.name + ".setup-lock")
@@ -60,10 +63,10 @@ def prepare(path: Path) -> Path:
             path.mkdir()
             marker.touch()
         if not marker.is_file():
-            if _probe(python):
+            if ready():
                 return python
             raise ValueError(f"Каталог {path} уже существует. Выберите новый путь через CRYPTOLAB_VENV.")
-        if marker.read_text(encoding="ascii") == fingerprint and _probe(python):
+        if marker.read_text(encoding="ascii") == fingerprint and ready():
             return python
         if not (path / "pyvenv.cfg").is_file() or not python.is_file():
             print(f"Создаю окружение: {path}", flush=True)
@@ -73,10 +76,10 @@ def prepare(path: Path) -> Path:
             [str(python), "-I", "-m", "ensurepip"], check=True, stdout=subprocess.DEVNULL,
         )
         subprocess.run(
-            [str(python), "-I", "-m", "pip", "--disable-pip-version-check", "install", "-r", str(REQUIREMENTS)],
+            [str(python), "-I", "-m", "pip", "--disable-pip-version-check", "install", "-r", str(requirements)],
             check=True,
         )
-        if not _probe(python):
+        if not ready():
             raise ValueError("Пакеты установлены, но Python не может загрузить зависимости CryptoLab.")
         marker.write_text(fingerprint, encoding="ascii")
         return python
@@ -84,9 +87,17 @@ def prepare(path: Path) -> Path:
         lock.rmdir()
 
 
-def launch_python() -> Path | None:
+def launch_python(command=None) -> Path | None:
     """None означает, что текущий процесс уже подходит для работы."""
-    available = all(find_spec(name) is not None for name in MODULES)
+    if command == "research":
+        if find_spec("matplotlib") is not None:
+            return None
+        path = environment_path()
+        if _probe(_python(path), ("matplotlib",)):
+            return _python(path)
+        return prepare(path.with_name(path.name + "-research"), research=True)
+    modules = MODULES if command == "test" else ("PySide6", "matplotlib")
+    available = all(find_spec(name) is not None for name in modules)
     if available:
         path = environment_path()
         active = Path(sys.prefix).resolve()
